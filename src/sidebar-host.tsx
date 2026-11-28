@@ -259,7 +259,8 @@ export function CacheHitSidebarHost(props: {
     void props.api.state.path.directory
     childSync.resetForParentChange()
     timeline.resetForRootChange()
-    firstPartTracker.reset()
+    // Keep firstPartTracker across session switches (bounded by messageID) so
+    // switching A → B → A does not wipe TTFT or generation-speed denominators.
     toolTiming.reset()
     itlTracker.reset()
     streamingTickState = initialStreamingTickState()
