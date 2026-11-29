@@ -441,4 +441,57 @@ describe("createTimelineCollector (event-driven)", () => {
     expect(appended).toHaveLength(1)
     expect(appended[0].cost).toBe(0.42)
   })
+
+  test("records background main session when getParentId is provided (other root or empty root)", async () => {
+    const appended: LlmCallRecord[] = []
+    let activeRoot = "root2"
+    const c = collector({
+      config: { ...DEFAULT_TIMELINE, enabled: true },
+      getRootSessionId: () => activeRoot,
+      getChildIds: () => [],
+      getParentId: () => undefined,
+      append: async (_p, rec) => {
+        appended.push(rec)
+      },
+    })
+    c.handleMessage("bg_main", msg({ id: "b1", cost: 0.2 }))
+    activeRoot = ""
+    c.handleMessage("bg_home", msg({ id: "b2", cost: 0.3 }))
+    await new Promise((r) => setTimeout(r, 50))
+    expect(appended).toHaveLength(2)
+    expect(appended[0].scope).toBe("main")
+    expect(appended[0].sessionId).toBe("bg_main")
+    expect(appended[0].rootSessionId).toBe("bg_main")
+    expect(appended[1].scope).toBe("main")
+    expect(appended[1].sessionId).toBe("bg_home")
+    expect(appended[1].rootSessionId).toBe("bg_home")
+  })
+
+  test("resolves background child session root via getParentId (multi-hop and cycle-safe)", async () => {
+    const appended: LlmCallRecord[] = []
+    const parents: Record<string, string | undefined> = {
+      child_a: "parent_a",
+      grandchild_a: "child_a",
+      loop_a: "loop_b",
+      loop_b: "loop_a",
+    }
+    const c = collector({
+      config: { ...DEFAULT_TIMELINE, enabled: true },
+      getRootSessionId: () => "other_root",
+      getChildIds: () => [],
+      getParentId: (sid) => parents[sid],
+      append: async (_p, rec) => {
+        appended.push(rec)
+      },
+    })
+    c.handleMessage("grandchild_a", msg({ id: "g1" }))
+    c.handleMessage("loop_a", msg({ id: "l1" }))
+    await new Promise((r) => setTimeout(r, 50))
+    expect(appended).toHaveLength(2)
+    expect(appended[0].scope).toBe("child")
+    expect(appended[0].sessionId).toBe("grandchild_a")
+    expect(appended[0].rootSessionId).toBe("parent_a")
+    expect(appended[1].scope).toBe("child")
+    expect(appended[1].sessionId).toBe("loop_a")
+  })
 })

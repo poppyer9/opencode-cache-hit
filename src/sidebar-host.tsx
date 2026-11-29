@@ -1,19 +1,10 @@
 /** @jsxImportSource @opentui/solid */
 import { createSignal, createMemo, createEffect, onCleanup, untrack } from "solid-js"
 import { CacheHitSidebar } from "./widget.tsx"
-import { isToolSummaryEnabled } from "./plugin-config.ts"
 import { createCostFormatter, createRateFormatter } from "./format-cost.ts"
-import { createTimelineCollector } from "./timeline/collector.ts"
-import {
-  createFirstPartTimeTracker,
-  earliestPartStart,
-  STREAM_PART_TYPES,
-} from "./first-part-time.ts"
-import { createToolTimingTracker } from "./tool-timing.ts"
-import { createItlTracker } from "./itl-tracker.ts"
+import { createPluginRuntime, type PluginRuntime } from "./plugin-runtime.ts"
 import type { AssistantMessage, SubAgentSummary, TuiApi } from "./types.ts"
 import {
-  hasMessageUsage,
   loadSessionMessages,
   mergeHistoryMessage,
   resolveStickyHistory,
@@ -50,40 +41,11 @@ import {
  *
  * Timeline writes are event-driven: message → handleMessage → appendFile.
  */
-const MAX_STICKY_SESSIONS = 100
-/**
- * Per-TuiApi cache of live assistant messages with real usage, keyed by
- * sessionId. Survives session switches and sidebar unmount/remount while
- * staying isolated per plugin instance.
- */
-const stickyHistoryByApi = new WeakMap<TuiApi, Map<string, AssistantMessage[]>>()
-
-function getStickyStore(api: TuiApi): Map<string, AssistantMessage[]> {
-  let store = stickyHistoryByApi.get(api)
-  if (!store) {
-    store = new Map()
-    stickyHistoryByApi.set(api, store)
-  }
-  return store
-}
-
-function recordStickyMessage(store: Map<string, AssistantMessage[]>, sid: string, msg: AssistantMessage) {
-  if (!sid || msg.role !== "assistant" || !hasMessageUsage([msg])) return
-  const existing = store.get(sid) ?? []
-  const next = mergeHistoryMessage(existing, msg)
-  store.delete(sid)
-  store.set(sid, next)
-  while (store.size > MAX_STICKY_SESSIONS) {
-    const oldest = store.keys().next().value
-    if (oldest === undefined) break
-    store.delete(oldest)
-  }
-}
-
 export function CacheHitSidebarHost(props: {
   sessionId: string
   theme: Record<string, unknown>
   api: TuiApi
+  runtime?: PluginRuntime
 }) {
   const [refreshTick, setRefreshTick] = createSignal(0)
   const [childIds, setChildIds] = createSignal<string[]>([])
@@ -93,15 +55,22 @@ export function CacheHitSidebarHost(props: {
   const pendingHistoryUpdates = new Map<string, AssistantMessage>()
   let historyLoadGeneration = 0
 
+  const ownedRuntime = props.runtime ? undefined : createPluginRuntime(props.api)
+  const runtime = props.runtime ?? ownedRuntime!
+  if (ownedRuntime) {
+    onCleanup(() => ownedRuntime.dispose())
+  }
+
   /** Re-read cache-hit.config.json when parent session changes (picks up edits without full plugin reload). */
   const runtimeConfig = createMemo(() => {
     void props.sessionId
-    return loadPluginConfig()
+    const cfg = loadPluginConfig()
+    runtime.setConfig(cfg)
+    return cfg
   })
   const display = createMemo(() => runtimeConfig().display)
   const cacheTTL = createMemo(() => runtimeConfig().cacheTTL)
   const dynamicPricing = createMemo(() => runtimeConfig().dynamicPricing)
-  const timelineConfig = createMemo(() => runtimeConfig().timeline)
   /** Currency formatting lives with the config it derives from, so cost edits reload like the rest. */
   const formatters = createMemo(() => {
     const cost = runtimeConfig().cost
@@ -109,28 +78,6 @@ export function CacheHitSidebarHost(props: {
   })
 
   const bumpRefresh = () => setRefreshTick((v) => v + 1)
-
-  const firstPartTracker = createFirstPartTimeTracker()
-  onCleanup(() => firstPartTracker.dispose())
-
-  const toolTiming = createToolTimingTracker({
-    isSummaryEnabled: (tool) => isToolSummaryEnabled(timelineConfig().toolSummary, tool),
-  })
-  onCleanup(() => toolTiming.dispose())
-
-  const itlTracker = createItlTracker()
-
-  const timeline = createTimelineCollector({
-    getConfig: () => timelineConfig(),
-    getRootSessionId: () => props.sessionId,
-    getChildIds: childIds,
-    firstPartTime: firstPartTracker,
-    toolTiming,
-    itlTracker,
-    getDynamicPricing: () => dynamicPricing(),
-    getProviders: () => props.api.state.provider,
-  })
-  onCleanup(() => timeline.dispose())
 
   const childSync = createChildSessionSync({
     client: props.api.client.session,
@@ -167,7 +114,7 @@ export function CacheHitSidebarHost(props: {
     return props.api.state.session.messages(sid) ?? []
   })
 
-  const stickyStore = getStickyStore(props.api)
+  const stickyStore = runtime.stickyStore
 
   const loadHistory = (sid: string) => {
     const generation = ++historyLoadGeneration
@@ -234,41 +181,20 @@ export function CacheHitSidebarHost(props: {
   // cycle, since reference equality alone would never trigger a re-run.
   const firstPartTime = createMemo(() => {
     void refreshTick()
-    return firstPartTracker.get()
+    return runtime.firstPartTracker.get()
   })
-
-  const recordPart = (
-    messageID: string,
-    partType: string,
-    startTime: number,
-    source: "sdk" | "tui",
-  ): boolean => {
-    const first = firstPartTracker.handlePart(messageID, partType, startTime, source)
-    if (first) bumpRefresh()
-    return first
-  }
-
-  const seedTtftFromParts = (msg: AssistantMessage) => {
-    const msgID = msg.id ?? msg.messageID
-    const created = msg.time?.created
-    if (!msgID || typeof created !== "number" || firstPartTracker.get().has(msgID)) return
-    const start = earliestPartStart(props.api.state.part(msgID), created)
-    if (start !== undefined) {
-      recordPart(msgID, "text", start, "sdk")
-    }
-  }
 
   const trackStreaming = () => {
     const messages = mainMessages()
     const last = messages[messages.length - 1]
     if (last?.role === "assistant" && !last.time?.completed) {
-      seedTtftFromParts(last)
+      runtime.seedTtftFromParts(last)
     }
     const result = advanceStreamingNow(streamingTickState, {
       messages,
       part: props.api.state.part,
       now: Date.now(),
-      firstPartTime: firstPartTracker.get(),
+      firstPartTime: runtime.firstPartTracker.get(),
     })
     streamingTickState = result
     setStreamingNow({ phase: result.phase, speed: result.speed })
@@ -283,14 +209,16 @@ export function CacheHitSidebarHost(props: {
   })
 
   createEffect(() => {
+    runtime.setActiveSession(props.sessionId, childIds())
+  })
+  onCleanup(() => {
+    runtime.setActiveSession("", [])
+  })
+
+  createEffect(() => {
     const sid = props.sessionId
     void props.api.state.path.directory
     childSync.resetForParentChange()
-    timeline.resetForRootChange()
-    // Keep firstPartTracker across session switches (bounded by messageID) so
-    // switching A → B → A does not wipe TTFT or generation-speed denominators.
-    toolTiming.reset()
-    itlTracker.reset()
     streamingTickState = initialStreamingTickState()
     setStreamingNow({ phase: "idle", speed: 0 })
     loadHistory(sid)
@@ -305,60 +233,20 @@ export function CacheHitSidebarHost(props: {
       const msg = event.info
       const sid = msg.sessionID
       childSync.onForeignSessionActivity(sid)
-      if (msg.role === "assistant") {
-        seedTtftFromParts(msg)
-      }
-      if (sid) {
-        if (msg.role === "assistant") {
-          recordStickyMessage(stickyStore, sid, msg)
-        }
-        if (sid === props.sessionId && msg.role === "assistant") {
-          pendingHistoryUpdates.set(msg.id ?? msg.messageID ?? String(msg.time?.created ?? Date.now()), msg)
-          setHistoryMessages((messages) => mergeHistoryMessage(messages, msg))
-        }
-        timeline.handleMessage(sid, msg)
+      if (sid && sid === props.sessionId && msg.role === "assistant") {
+        pendingHistoryUpdates.set(msg.id ?? msg.messageID ?? String(msg.time?.created ?? Date.now()), msg)
+        setHistoryMessages((messages) => mergeHistoryMessage(messages, msg))
       }
     })
     const unsubTick = props.api.event.on("tick", () => bumpRefresh())
+    const unsubFirstPart = runtime.onFirstPart(() => {
+      bumpRefresh()
+      trackStreaming()
+    })
     onCleanup(() => {
       unsub()
       unsubTick()
-    })
-  })
-
-  createEffect(() => {
-    const unsub1 = props.api.event.on("part", (event) => {
-      const part = event.part
-      if (STREAM_PART_TYPES.has(part.type) && typeof part.time?.start === "number") {
-        const recorded = recordPart(part.messageID, part.type, part.time.start, "sdk")
-        if (recorded) trackStreaming()
-      }
-      // When a tool part transitions to "pending" the model has decided to call a tool.
-      // Capture the wall-clock time so pure-tool-calls responses (no text/reasoning
-      // streaming parts) still have a TTFT value.  SDK timestamps on text/reasoning
-      // parts take priority via the tracker's existing upgrade logic.
-      // Only fire if the tool part has no SDK time.start (avoid redundant call when
-      // the part already carried a valid timestamp and was handled by the branch above).
-      // `pending` reaches this path only from V1: the V2 adapter emits running/completed/error.
-      if (part.type === "tool" && !part.time?.start && part.state?.status === "pending") {
-        const recorded = recordPart(part.messageID, "tool", Date.now(), "tui")
-        if (recorded) trackStreaming()
-      }
-      if (part.type === "tool") {
-        toolTiming.handleToolPart(part.messageID, part)
-      }
-    })
-    const unsub2 = props.api.event.on("delta", (event) => {
-      // `Date.now()` is the event-handler arrival time, not the true network-first-byte time.
-      // It may lag by tens to hundreds of ms under UI thread pressure; used only as a
-      // fallback when SDK-side part.time.start is unavailable (part events).
-      const recorded = recordPart(event.messageID, event.field, Date.now(), "tui")
-      itlTracker.trackChunk(event.messageID)
-      if (recorded) trackStreaming()
-    })
-    onCleanup(() => {
-      unsub1()
-      unsub2()
+      unsubFirstPart()
     })
   })
 
