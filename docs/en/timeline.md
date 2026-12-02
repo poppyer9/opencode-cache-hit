@@ -332,7 +332,7 @@ When OpenCode reports `msg.cost: 0` (e.g. unpriced ACP backends) and `dynamicPri
 
 Default log dir matches `timeline.dir` in plugin config (`~/.local/share/opencode/logs/cache-hit/`).
 
-The dashboard's Per-Call table shows a **Producer** column and filter, so records written by `opencode/<version>`, `pi`, and `dsh` into the same directory stay distinguishable (older rows without the field show as `unknown`).
+The dashboard's Per-Call table shows a **Producer** column and filter, so records written by `opencode/<version>`, `pi`, and `dsh` into the same directory stay distinguishable (older rows without the field show as `unknown`). The filter panel also provides **All / Today / Last N days** quick date controls alongside custom dates, an independent **Provider** filter before **Model** (defaulting missing `providerId` to `unknown`), a full-width search bar with inline clear, and a top-right **Reset** button with an active filter count.
 
 The summary area also includes a **Model Mix** panel that ranks models by share of total tokens (input + output + cache read + cache write), with a bar, percentage, and compact token count per model; it follows the active filters.
 

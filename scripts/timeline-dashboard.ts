@@ -378,12 +378,50 @@ h2{font-size:16px;margin:24px 0 8px;color:#e6edf3;border-bottom:1px solid #30363
   .mx-tok{grid-area:tok}
 }
 @media (prefers-reduced-motion:reduce){.mx-fill{transition:none}}
-.filters{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:16px;background:#161b22;border:1px solid #30363d;border-radius:8px;padding:12px 16px}
-.filters label{font-size:13px;color:#8b949e;margin-right:4px}
-.filters input,.filters select{background:#0d1117;color:#e6edf3;border:1px solid #30363d;border-radius:6px;padding:6px 10px;font-size:13px}
-.filters select{min-width:120px}
-.filters button{background:#21262d;color:#e6edf3;border:1px solid #30363d;border-radius:6px;padding:6px 10px;font-size:13px;cursor:pointer}
-.filters button:hover{background:#30363d}
+.filter-panel{background:#161b22;border:1px solid #30363d;border-radius:8px;padding:14px 16px;margin-bottom:16px;display:flex;flex-direction:column;gap:12px}
+.filter-panel input,.filter-panel select{background:#0d1117;color:#e6edf3;border:1px solid #30363d;border-radius:6px;padding:6px 10px;font-size:13px;min-height:32px}
+.filter-panel input[type="date"]{color-scheme:dark}
+.filter-panel input:hover,.filter-panel select:hover{border-color:#484f58}
+.filter-panel input:focus-visible,.filter-panel select:focus-visible,.filter-panel button:focus-visible{outline:2px solid #58a6ff;outline-offset:1px}
+.fp-time-row{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding-bottom:12px;border-bottom:1px solid #21262d}
+.fp-group-label{font-size:12px;color:#8b949e;font-weight:500}
+.fp-presets{display:inline-flex;align-items:center;gap:2px;background:#0d1117;border:1px solid #30363d;border-radius:6px;padding:2px}
+.fp-preset{background:transparent;color:#8b949e;border:1px solid transparent;border-radius:4px;padding:4px 10px;font-size:12px;font-weight:500;cursor:pointer;line-height:1.2}
+.fp-preset:hover{color:#e6edf3;background:#161b22}
+.fp-preset.active{background:#1f6feb33;color:#58a6ff;border-color:#388bfd66}
+.fp-last-n{display:inline-flex;align-items:center;gap:4px;border-radius:4px;padding-right:8px;border:1px solid transparent;cursor:pointer}
+.fp-last-n:hover:not(.active){background:#161b22}
+.fp-last-n:hover:not(.active) .fp-preset,.fp-last-n:hover:not(.active) .fp-unit{color:#e6edf3}
+.fp-last-n .fp-preset:hover{background:transparent}
+.fp-last-n.active{background:#1f6feb33;border-color:#388bfd66}
+.fp-last-n.active .fp-preset{background:transparent;border-color:transparent;color:#58a6ff}
+.fp-last-n.active .fp-unit{color:#58a6ff}
+.fp-last-n .fp-preset{padding-right:4px}
+.filter-panel .fp-last-input{width:44px;min-height:22px;padding:2px 4px;text-align:center;font-size:12px;font-variant-numeric:tabular-nums;border-radius:4px;-moz-appearance:textfield}
+.filter-panel .fp-last-input::-webkit-inner-spin-button,.filter-panel .fp-last-input::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+.fp-unit{font-size:12px;color:#8b949e;user-select:none;cursor:pointer}
+.fp-dates{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}
+.fp-date-sep{color:#6e7681;font-size:12px}
+.fp-reset{margin-left:auto;background:#21262d;color:#8b949e;border:1px solid #30363d;border-radius:6px;padding:5px 12px;font-size:12px;font-weight:500;cursor:pointer;min-height:30px}
+.fp-reset:hover{background:#30363d;color:#e6edf3}
+.fp-reset[data-active="true"]{color:#f0f6fc;border-color:#388bfd88;background:#1f6feb26}
+.fp-reset[data-active="true"]:hover{background:#1f6feb40}
+.fp-facets{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px}
+.fp-field{display:flex;flex-direction:column;gap:4px;min-width:0}
+.fp-field label{font-size:12px;color:#8b949e}
+.fp-field select{width:100%;min-width:0}
+.fp-search-row{display:flex;align-items:center}
+.fp-search-wrap{position:relative;flex:1;display:flex;align-items:center}
+.fp-search-icon{position:absolute;left:10px;color:#8b949e;pointer-events:none;display:inline-flex}
+.filter-panel .fp-search-input{width:100%;padding:7px 32px 7px 32px}
+.fp-search-clear{position:absolute;right:6px;background:transparent;border:none;color:#8b949e;cursor:pointer;width:22px;height:22px;border-radius:4px;font-size:15px;line-height:1;display:inline-flex;align-items:center;justify-content:center}
+.fp-search-clear[hidden]{display:none}
+.fp-search-clear:hover{background:#21262d;color:#e6edf3}
+.table-controls{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:4px;background:#161b22;border:1px solid #30363d;border-radius:8px;padding:8px 14px}
+.table-controls label{font-size:13px;color:#8b949e}
+.table-controls select{background:#0d1117;color:#e6edf3;border:1px solid #30363d;border-radius:6px;padding:5px 8px;font-size:13px}
+@media (max-width:960px){.fp-facets{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}}
+@media (max-width:640px){.fp-reset{margin-left:0}.fp-dates{width:100%}}
 .chart-wrap{background:#161b22;border:1px solid #30363d;border-radius:8px;padding:16px;margin-bottom:16px}
 .chart-wrap canvas{width:100%!important;max-height:320px}
 .table-wrap{overflow-x:auto;background:#161b22;border:1px solid #30363d;border-radius:8px;margin-bottom:16px}
@@ -434,35 +472,66 @@ tr:hover td{background:#1c2128}
 
 <div class="grid" id="summaryGrid"></div>
 
+<div class="filter-panel" role="region" aria-label="Filters">
+  <div class="fp-time-row">
+    <span class="fp-group-label">Time</span>
+    <div class="fp-presets" role="group" aria-label="Date range presets">
+      <button type="button" class="fp-preset active" id="presetAll" data-range="all" aria-pressed="true">All</button>
+      <button type="button" class="fp-preset" id="presetToday" data-range="today" aria-pressed="false">Today</button>
+      <span class="fp-last-n" id="presetLastNWrap">
+        <button type="button" class="fp-preset" id="presetLastN" data-range="lastN" aria-pressed="false">Last</button>
+        <input type="number" class="fp-last-input" id="filterLastDays" min="1" max="3650" step="1" value="7" aria-label="Last N days">
+        <label for="filterLastDays" class="fp-unit">days</label>
+      </span>
+    </div>
+    <div class="fp-dates">
+      <input type="date" id="filterDateFrom" aria-label="From date">
+      <span class="fp-date-sep" aria-hidden="true">-</span>
+      <input type="date" id="filterDateTo" aria-label="To date">
+    </div>
+    <button type="button" class="fp-reset" id="filterReset" data-active="false" title="Restore the full date range and clear all filters">Reset</button>
+  </div>
+
+  <div class="fp-facets">
+    <div class="fp-field">
+      <label for="filterSession">Session</label>
+      <select id="filterSession"><option value="all">All</option></select>
+    </div>
+    <div class="fp-field">
+      <label for="filterScope">Scope</label>
+      <select id="filterScope"><option value="all">All</option><option value="main">main</option><option value="child">child</option></select>
+    </div>
+    <div class="fp-field">
+      <label for="filterProducer">Producer</label>
+      <select id="filterProducer"><option value="all">All</option></select>
+    </div>
+    <div class="fp-field">
+      <label for="filterProvider">Provider</label>
+      <select id="filterProvider"><option value="all">All</option></select>
+    </div>
+    <div class="fp-field">
+      <label for="filterModel">Model</label>
+      <select id="filterModel"><option value="all">All</option></select>
+    </div>
+  </div>
+
+  <div class="fp-search-row">
+    <div class="fp-search-wrap">
+      <span class="fp-search-icon" aria-hidden="true">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M10.68 11.74a6 6 0 0 1-7.922-8.982 6 6 0 0 1 8.982 7.922l3.04 3.04a.749.749 0 0 1-.326 1.275.749.749 0 0 1-.734-.215ZM11.5 7a4.499 4.499 0 1 0-8.997 0A4.499 4.499 0 0 0 11.5 7Z"></path></svg>
+      </span>
+      <input type="text" class="fp-search-input" id="filterSearch" aria-label="Search timeline records" placeholder="Search session, model, provider, or messageKey...">
+      <button type="button" class="fp-search-clear" id="filterSearchClear" aria-label="Clear search" title="Clear search" hidden>&times;</button>
+    </div>
+  </div>
+</div>
+
 <div class="model-mix">
   <div class="model-mix-head">
     <span class="model-mix-title">Model Mix <span class="tip-trigger" data-tip="Share of total tokens per model. Total tokens = input + output + cache read + cache write, matching the Total Tokens card." style="font-size:11px;color:#8b949e;cursor:help"><span style="display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;border:1px solid #8b949e;border-radius:50%;font-size:10px;font-weight:700;line-height:1;color:#8b949e;font-style:normal;margin-right:1px">!</span></span></span>
     <span class="model-mix-meta" id="modelMixMeta"></span>
   </div>
   <div class="mx-rows" id="modelMixRows"></div>
-</div>
-
-<div class="filters">
-  <label>Time</label>
-  <input type="date" id="filterDateFrom">
-  <span class="muted">--</span>
-  <input type="date" id="filterDateTo">
-
-  <label style="margin-left:8px">Session</label>
-  <select id="filterSession"><option value="all">All</option></select>
-
-  <label style="margin-left:8px">Scope</label>
-  <select id="filterScope"><option value="all">All</option><option value="main">main</option><option value="child">child</option></select>
-
-  <label style="margin-left:8px">Producer</label>
-  <select id="filterProducer"><option value="all">All</option></select>
-
-  <label style="margin-left:8px">Model</label>
-  <select id="filterModel"><option value="all">All</option></select>
-
-  <label style="margin-left:8px">Search</label>
-  <input type="text" id="filterSearch" placeholder="session / model / messageKey..." style="width:220px">
-  <button type="button" id="filterReset" title="Restore the full date range and clear all filters">Reset</button>
 </div>
 
 <div class="chart-wrap">
@@ -499,8 +568,8 @@ tr:hover td{background:#1c2128}
 </div>
 
 <h2>Per-Call Detail <span class="tip-trigger" data-tip="Each row is one assistant message. Click to expand all JSONL fields" style="font-size:11px;color:#8b949e;cursor:help"><span style="display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;border:1px solid #8b949e;border-radius:50%;font-size:10px;font-weight:700;line-height:1;color:#8b949e;font-style:normal;margin-right:1px">!</span></span></h2> <span style="font-size:12px;color:#8b949e">(click a row to expand, a header to sort; shows the first N rows in the current order)</span>
-<div class="filters" style="margin-bottom:4px">
-  <label style="color:#8b949e">Rows</label>
+<div class="table-controls">
+  <label for="pageSize">Rows</label>
   <select id="pageSize" style="width:70px">
     <option value="20">20</option><option value="50" selected>50</option>
     <option value="100">100</option><option value="500">500</option><option value="99999">All</option>
@@ -521,7 +590,7 @@ tr:hover td{background:#1c2128}
 <script>
 var RAW_DATA = TMPL_DATA
 var LIVE_MODE = TMPL_LIVE_MODE
-var EXPAND_FIELDS = ["schema","producer","recordedAt","sessionId","rootSessionId","scope","messageKey","modelId","created","completedAt","durationMs","isComplete","input","output","reasoning","cacheRead","cacheWrite","cost","hitPercent","skippedForHit","skippedForMetrics","ttftMs","ttftSource","tps","tpot","itlP50","itlP90","itlCount","finish","toolDurations"]
+var EXPAND_FIELDS = ["schema","producer","recordedAt","sessionId","rootSessionId","scope","messageKey","modelId","providerId","created","completedAt","durationMs","isComplete","input","output","reasoning","cacheRead","cacheWrite","cost","hitPercent","skippedForHit","skippedForMetrics","ttftMs","ttftSource","tps","tpot","itlP50","itlP90","itlCount","finish","toolDurations"]
 
 function fmtTtft(ms) { if (ms == null) return "-"; return ms < 1000 ? ms + "ms" : (ms / 1000).toFixed(1) + "s" }
 function fmtTps(v) { if (v == null) return "-"; return Math.round(v) + " tok/s" }
@@ -710,18 +779,82 @@ function updateSubtitle(data) {
     (models.length?", "+models.join(", "):"")
 }
 
-var lastMaxDate = ""
+var activeDatePreset = "all"
+var fullMinDate = ""
+var fullMaxDate = ""
+var FACET_IDS = ["filterSession","filterScope","filterProducer","filterProvider","filterModel"]
 
 function uniqueSortedDates() {
   return RAW_DATA.map(function(r){return r.created.slice(0,10)}).filter(function(d,i,a){return a.indexOf(d)===i}).sort()
 }
 
+function localDateStr(offsetDays) {
+  var d = new Date()
+  d.setHours(12, 0, 0, 0)
+  d.setDate(d.getDate() + (offsetDays || 0))
+  var pad = function(n){ return String(n).padStart(2, "0") }
+  return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate())
+}
+
+function readLastDays() {
+  var raw = parseInt(document.getElementById("filterLastDays").value, 10)
+  if (!isFinite(raw) || raw < 1) return null
+  return Math.min(raw, 3650)
+}
+
+function commitLastDays() {
+  var el = document.getElementById("filterLastDays")
+  var raw = parseInt(el.value, 10)
+  var clamped = !isFinite(raw) ? 7 : Math.max(1, Math.min(3650, raw))
+  el.value = String(clamped)
+  return clamped
+}
+
+function syncPresetChrome() {
+  [["presetAll", "all"], ["presetToday", "today"], ["presetLastN", "lastN"]].forEach(function(pair){
+    var el = document.getElementById(pair[0])
+    var on = activeDatePreset === pair[1]
+    el.setAttribute("aria-pressed", on ? "true" : "false")
+    el.classList.toggle("active", on)
+  })
+  document.getElementById("presetLastNWrap").classList.toggle("active", activeDatePreset === "lastN")
+}
+
+function applyDatePreset(preset, commitInput) {
+  if (preset === "lastN") {
+    var days = commitInput ? commitLastDays() : readLastDays()
+    if (days == null) return false
+    activeDatePreset = "lastN"
+    document.getElementById("filterDateFrom").value = localDateStr(-(days - 1))
+    document.getElementById("filterDateTo").value = localDateStr(0)
+  } else if (preset === "today") {
+    activeDatePreset = "today"
+    var today = localDateStr(0)
+    document.getElementById("filterDateFrom").value = today
+    document.getElementById("filterDateTo").value = today
+  } else {
+    activeDatePreset = "all"
+    setFullDateRange()
+  }
+  syncPresetChrome()
+  return true
+}
+
 function setFullDateRange() {
-  if (RAW_DATA.length === 0) return
+  var fromEl = document.getElementById("filterDateFrom")
+  var toEl = document.getElementById("filterDateTo")
+  if (RAW_DATA.length === 0) {
+    fromEl.value = ""
+    toEl.value = ""
+    fullMinDate = ""
+    fullMaxDate = ""
+    return
+  }
   var dates = uniqueSortedDates()
-  document.getElementById("filterDateFrom").value = dates[0]
-  document.getElementById("filterDateTo").value = dates[dates.length-1]
-  lastMaxDate = dates[dates.length-1]
+  fromEl.value = dates[0]
+  toEl.value = dates[dates.length-1]
+  fullMinDate = dates[0]
+  fullMaxDate = dates[dates.length-1]
 }
 
 function rebuildSelect(sel, values, labelFn, preserve) {
@@ -740,16 +873,22 @@ function rebuildSelect(sel, values, labelFn, preserve) {
   sel.value = (preserve && (prev === "all" || values.indexOf(prev) !== -1)) ? prev : "all"
 }
 
+function recordProvider(r) { return r.providerId || "unknown" }
+
 function populateFilters(preserve) {
   var sessions = [...new Set(RAW_DATA.filter(function(r){return r.rootSessionId}).map(function(r){return r.rootSessionId}))].sort()
   var models = [...new Set(RAW_DATA.filter(function(r){return r.modelId}).map(function(r){return r.modelId}))].sort()
   var producers = [...new Set(RAW_DATA.map(function(r){return r.producer || "unknown"}))].sort()
+  var providers = [...new Set(RAW_DATA.map(recordProvider))].sort()
   rebuildSelect(document.getElementById("filterSession"), sessions, shortSession, preserve)
   rebuildSelect(document.getElementById("filterModel"), models, null, preserve)
   rebuildSelect(document.getElementById("filterProducer"), producers, null, preserve)
-  if (RAW_DATA.length > 0) {
+  rebuildSelect(document.getElementById("filterProvider"), providers, null, preserve)
+  if (preserve && (activeDatePreset === "today" || activeDatePreset === "lastN")) {
+    applyDatePreset(activeDatePreset, false)
+  } else if (RAW_DATA.length > 0) {
     if (!preserve) {
-      setFullDateRange()
+      applyDatePreset("all", false)
     } else {
       var dates = uniqueSortedDates()
       var newMin = dates[0]
@@ -757,9 +896,13 @@ function populateFilters(preserve) {
       var fromEl = document.getElementById("filterDateFrom")
       var toEl = document.getElementById("filterDateTo")
       if (!fromEl.value) fromEl.value = newMin
-      if (!toEl.value || toEl.value === lastMaxDate) toEl.value = newMax
-      lastMaxDate = newMax
+      if (!toEl.value || toEl.value === fullMaxDate) toEl.value = newMax
+      fullMinDate = newMin
+      fullMaxDate = newMax
+      syncPresetChrome()
     }
+  } else {
+    syncPresetChrome()
   }
   updateSubtitle(RAW_DATA)
 }
@@ -770,6 +913,7 @@ function getFilteredData() {
   var sess = document.getElementById("filterSession").value
   var sc = document.getElementById("filterScope").value
   var prod = document.getElementById("filterProducer").value
+  var prov = document.getElementById("filterProvider").value
   var mdl = document.getElementById("filterModel").value
   var q = document.getElementById("filterSearch").value.toLowerCase()
   return RAW_DATA.filter(function(r){
@@ -779,13 +923,15 @@ function getFilteredData() {
     if (sess!=="all" && r.rootSessionId!==sess) return false
     if (sc!=="all" && r.scope!==sc) return false
     if (prod!=="all" && (r.producer||"unknown")!==prod) return false
+    if (prov!=="all" && recordProvider(r)!==prov) return false
     if (mdl!=="all" && r.modelId!==mdl) return false
     if (q) {
       var mk = (r.messageKey || "").toLowerCase()
       var rs = (r.rootSessionId || "").toLowerCase()
       var sid = (r.sessionId || "").toLowerCase()
       var mid = (r.modelId || "").toLowerCase()
-      if (mk.indexOf(q)===-1 && rs.indexOf(q)===-1 && sid.indexOf(q)===-1 && mid.indexOf(q)===-1) return false
+      var pid = recordProvider(r).toLowerCase()
+      if (mk.indexOf(q)===-1 && rs.indexOf(q)===-1 && sid.indexOf(q)===-1 && mid.indexOf(q)===-1 && pid.indexOf(q)===-1) return false
     }
     return true
   })
@@ -1045,7 +1191,31 @@ document.getElementById("detailBody").addEventListener("click", function(e){
   row.querySelector("td:first-child").innerHTML = opened ? "&#9660;" : "&#9654;"
 })
 
+function countActiveFilters() {
+  var n = 0
+  if (activeDatePreset !== "all") {
+    n++
+  } else if (RAW_DATA.length > 0) {
+    var df = document.getElementById("filterDateFrom").value
+    var dt = document.getElementById("filterDateTo").value
+    if ((fullMinDate && df && df !== fullMinDate) || (fullMaxDate && dt && dt !== fullMaxDate)) n++
+  }
+  FACET_IDS.forEach(function(id){ if (document.getElementById(id).value !== "all") n++ })
+  if (document.getElementById("filterSearch").value.trim() !== "") n++
+  return n
+}
+
+function updateFilterChrome() {
+  var q = document.getElementById("filterSearch").value
+  document.getElementById("filterSearchClear").hidden = q.length === 0
+  var resetBtn = document.getElementById("filterReset")
+  var count = countActiveFilters()
+  resetBtn.textContent = count > 0 ? "Reset (" + count + ")" : "Reset"
+  resetBtn.setAttribute("data-active", count > 0 ? "true" : "false")
+}
+
 function refresh() {
+  updateFilterChrome()
   var data = getFilteredData()
   renderSummary(data)
   renderModelMix(data)
@@ -1057,18 +1227,53 @@ function refresh() {
   renderDetailTable(data)
 }
 
+function clearSearch() {
+  clearTimeout(searchTimer)
+  var el = document.getElementById("filterSearch")
+  if (el.value === "") return
+  el.value = ""
+  refresh()
+}
+
+function onManualDateChange() {
+  activeDatePreset = "custom"
+  syncPresetChrome()
+  refresh()
+}
+
+function activateLastN() {
+  if (activeDatePreset === "lastN") return
+  applyDatePreset("lastN", true)
+  refresh()
+}
+
 var searchTimer = null
 document.getElementById("toggleStack").addEventListener("change", refresh)
-document.getElementById("filterDateFrom").addEventListener("change", refresh)
-document.getElementById("filterDateTo").addEventListener("change", refresh)
-document.getElementById("filterSession").addEventListener("change", refresh)
-document.getElementById("filterScope").addEventListener("change", refresh)
-document.getElementById("filterProducer").addEventListener("change", refresh)
-document.getElementById("filterModel").addEventListener("change", refresh)
+document.getElementById("filterDateFrom").addEventListener("change", onManualDateChange)
+document.getElementById("filterDateTo").addEventListener("change", onManualDateChange)
+document.getElementById("presetAll").addEventListener("click", function(){ applyDatePreset("all", false); refresh() })
+document.getElementById("presetToday").addEventListener("click", function(){ applyDatePreset("today", false); refresh() })
+document.getElementById("presetLastN").addEventListener("click", activateLastN)
+document.getElementById("presetLastNWrap").addEventListener("click", activateLastN)
+document.getElementById("filterLastDays").addEventListener("focus", activateLastN)
+document.getElementById("filterLastDays").addEventListener("click", activateLastN)
+document.getElementById("filterLastDays").addEventListener("input", function(){
+  if (applyDatePreset("lastN", false)) refresh()
+})
+document.getElementById("filterLastDays").addEventListener("change", function(){
+  applyDatePreset("lastN", true)
+  refresh()
+})
+FACET_IDS.forEach(function(id){ document.getElementById(id).addEventListener("change", refresh) })
 document.getElementById("filterSearch").addEventListener("input", function(){
+  updateFilterChrome()
   clearTimeout(searchTimer)
   searchTimer = setTimeout(refresh, 200)
 })
+document.getElementById("filterSearch").addEventListener("keydown", function(e){
+  if (e && e.key === "Escape") clearSearch()
+})
+document.getElementById("filterSearchClear").addEventListener("click", clearSearch)
 document.getElementById("pageSize").addEventListener("change", refresh)
 
 var tipEl = document.createElement("div")
@@ -1093,12 +1298,10 @@ document.querySelectorAll(".tip-trigger").forEach(function(el){
 })
 
 document.getElementById("filterReset").addEventListener("click", function(){
-  document.getElementById("filterSession").value = "all"
-  document.getElementById("filterScope").value = "all"
-  document.getElementById("filterProducer").value = "all"
-  document.getElementById("filterModel").value = "all"
+  FACET_IDS.forEach(function(id){ document.getElementById(id).value = "all" })
   document.getElementById("filterSearch").value = ""
-  setFullDateRange()
+  document.getElementById("filterLastDays").value = "7"
+  applyDatePreset("all", false)
   refresh()
 })
 

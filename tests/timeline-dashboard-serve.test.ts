@@ -155,15 +155,26 @@ type FakeEl = {
   value: string
   checked: boolean
   disabled: boolean
+  hidden: boolean
   textContent: string
   innerHTML: string
   style: Record<string, string>
   dataset: Record<string, string>
+  attrs: Record<string, string>
+  classes: Set<string>
+  classList: {
+    add: (c: string) => void
+    remove: (c: string) => void
+    toggle: (c: string, force?: boolean) => boolean
+    contains: (c: string) => boolean
+  }
   children: FakeOpt[]
   options: FakeOpt[]
+  setAttribute: (k: string, v: string) => void
+  getAttribute: (k: string) => string | null
   appendChild: (child: FakeOpt) => FakeOpt
   addEventListener: (type: string, fn: (e?: unknown) => void) => void
-  dispatch: (type: string) => void
+  dispatch: (type: string, extra?: Record<string, unknown>) => void
   getContext: () => null
 }
 
@@ -172,17 +183,35 @@ function makeFakeDom() {
   const makeEl = (id: string, initialValue = ""): FakeEl => {
     const listeners = new Map<string, Array<(e?: unknown) => void>>()
     const children: FakeOpt[] = []
+    const attrs: Record<string, string> = {}
+    const classes = new Set<string>()
     const el: FakeEl = {
       id,
       value: initialValue,
       checked: true,
       disabled: false,
+      hidden: false,
       textContent: "",
       innerHTML: "",
       style: {},
       dataset: {},
+      attrs,
+      classes,
+      classList: {
+        add(c: string) { classes.add(c) },
+        remove(c: string) { classes.delete(c) },
+        toggle(c: string, force?: boolean) {
+          const on = force !== undefined ? force : !classes.has(c)
+          if (on) classes.add(c)
+          else classes.delete(c)
+          return on
+        },
+        contains(c: string) { return classes.has(c) },
+      },
       children,
       options: children,
+      setAttribute(k: string, v: string) { attrs[k] = v },
+      getAttribute(k: string) { return k in attrs ? attrs[k] : null },
       appendChild(child: FakeOpt) {
         children.push(child)
         return child
@@ -192,8 +221,8 @@ function makeFakeDom() {
         list.push(fn)
         listeners.set(type, list)
       },
-      dispatch(type: string) {
-        for (const fn of listeners.get(type) ?? []) fn({ target: el })
+      dispatch(type: string, extra?: Record<string, unknown>) {
+        for (const fn of listeners.get(type) ?? []) fn({ target: el, ...extra })
       },
       getContext() {
         return null
@@ -214,7 +243,12 @@ function makeFakeDom() {
     "detailBody",
     "filterDateFrom",
     "filterDateTo",
+    "presetAll",
+    "presetToday",
+    "presetLastN",
+    "presetLastNWrap",
     "filterSearch",
+    "filterSearchClear",
     "filterReset",
     "toggleStack",
     "btnRefresh",
@@ -222,7 +256,8 @@ function makeFakeDom() {
   ]) {
     makeEl(id)
   }
-  for (const id of ["filterSession", "filterScope", "filterProducer", "filterModel"]) {
+  makeEl("filterLastDays", "7")
+  for (const id of ["filterSession", "filterScope", "filterProducer", "filterProvider", "filterModel"]) {
     const el = makeEl(id, "all")
     el.appendChild({ value: "all", textContent: "All" })
   }
@@ -251,7 +286,7 @@ function runDashboard(html: string) {
   expect(scriptMatch).toBeTruthy()
   const { document, byId } = makeFakeDom()
   const runner = new Function("document", "fetch", "setInterval", "clearInterval", "setTimeout", "clearTimeout", scriptMatch![1])
-  runner(document, async () => ({ ok: true, status: 304, headers: { get: () => null }, json: async () => ({}) }), () => 1, () => {}, () => 1, () => {})
+  runner(document, async () => ({ ok: true, status: 304, headers: { get: () => null }, json: async () => ({}) }), () => 1, () => {}, setTimeout, clearTimeout)
   return byId
 }
 
@@ -304,6 +339,180 @@ describe("genHTML (static vs live refresh behavior)", () => {
   test("model mix shows an empty state when no rows match", () => {
     const byId = runDashboard(genHTML([], DEFAULT_COST, { live: true }))
     expect(byId.get("modelMixRows")!.innerHTML).toContain("No model data for the current filters.")
+  })
+
+  test("provider filter sits before model, acts as an independent AND filter, and handles missing providerId", async () => {
+    const rows = [
+      JSON.parse(rec({ messageKey: "k1", providerId: "acp", modelId: "shared-model", input: 100 })),
+      JSON.parse(rec({ messageKey: "k2", providerId: "opencode", modelId: "shared-model", input: 200 })),
+      JSON.parse(rec({ messageKey: "k3", modelId: "legacy-model", input: 300 })),
+    ]
+    const html = genHTML(rows, DEFAULT_COST, { live: true })
+    expect(html).toContain('id="filterProvider"')
+    expect(html.indexOf('id="filterProvider"')).toBeLessThan(html.indexOf('id="filterModel"'))
+    expect(html).toContain('"providerId"')
+
+    const byId = runDashboard(html)
+    const provSel = byId.get("filterProvider")!
+    const modelSel = byId.get("filterModel")!
+    expect(provSel.children.map((o) => o.value)).toEqual(["all", "acp", "opencode", "unknown"])
+    expect(modelSel.children.map((o) => o.value)).toEqual(["all", "legacy-model", "shared-model"])
+
+    // Filtering by provider does not narrow the model dropdown options (independent AND filters).
+    provSel.value = "acp"
+    provSel.dispatch("change")
+    expect(modelSel.children.map((o) => o.value)).toEqual(["all", "legacy-model", "shared-model"])
+    expect(byId.get("detailBody")!.innerHTML).toContain("k1")
+    expect(byId.get("detailBody")!.innerHTML).not.toContain("k2")
+    expect(byId.get("detailBody")!.innerHTML).not.toContain("k3")
+
+    // Combining provider + incompatible model yields 0 matching rows (true AND).
+    modelSel.value = "legacy-model"
+    modelSel.dispatch("change")
+    expect(byId.get("modelMixRows")!.innerHTML).toContain("No model data for the current filters.")
+
+    // Reset restores all selects, and search matches providerId.
+    byId.get("filterReset")!.dispatch("click")
+    expect(provSel.value).toBe("all")
+    expect(modelSel.value).toBe("all")
+
+    byId.get("filterSearch")!.value = "opencode"
+    byId.get("filterSearch")!.dispatch("input")
+    await Bun.sleep(230)
+    expect(byId.get("detailBody")!.innerHTML).toContain("k2")
+    expect(byId.get("detailBody")!.innerHTML).not.toContain("k1")
+
+    // Search also matches normalized "unknown" when providerId is absent.
+    byId.get("filterSearch")!.value = "unknown"
+    byId.get("filterSearch")!.dispatch("input")
+    await Bun.sleep(230)
+    expect(byId.get("detailBody")!.innerHTML).toContain("k3")
+    expect(byId.get("detailBody")!.innerHTML).not.toContain("k1")
+  })
+
+  test("time presets support All, Today, and custom Last N days with manual date override", () => {
+    const localDay = (offset: number) => {
+      const d = new Date()
+      d.setHours(12, 0, 0, 0)
+      d.setDate(d.getDate() + offset)
+      const pad = (n: number) => String(n).padStart(2, "0")
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+    }
+    const today = localDay(0)
+    const twoDaysAgo = localDay(-2)
+    const tenDaysAgo = localDay(-10)
+    const rows = [
+      JSON.parse(rec({ messageKey: "old", created: `${tenDaysAgo}T10:00:00.000+00:00` })),
+      JSON.parse(rec({ messageKey: "mid", created: `${twoDaysAgo}T10:00:00.000+00:00` })),
+      JSON.parse(rec({ messageKey: "now", created: `${today}T10:00:00.000+00:00` })),
+    ]
+    const html = genHTML(rows, DEFAULT_COST)
+    expect(html).toContain('id="presetAll"')
+    expect(html).toContain('id="presetToday"')
+    expect(html).toContain('id="presetLastN"')
+    expect(html).toContain('id="filterLastDays"')
+
+    const byId = runDashboard(html)
+    // Default is All (full date range)
+    expect(byId.get("presetAll")!.getAttribute("aria-pressed")).toBe("true")
+    expect(byId.get("filterDateFrom")!.value).toBe(tenDaysAgo)
+    expect(byId.get("filterDateTo")!.value).toBe(today)
+
+    // Today filters to today's date only
+    byId.get("presetToday")!.dispatch("click")
+    expect(byId.get("presetToday")!.getAttribute("aria-pressed")).toBe("true")
+    expect(byId.get("presetAll")!.getAttribute("aria-pressed")).toBe("false")
+    expect(byId.get("filterDateFrom")!.value).toBe(today)
+    expect(byId.get("filterDateTo")!.value).toBe(today)
+    expect(byId.get("detailBody")!.innerHTML).toContain("now")
+    expect(byId.get("detailBody")!.innerHTML).not.toContain("mid")
+    expect(byId.get("detailBody")!.innerHTML).not.toContain("old")
+
+    // Focusing or clicking the Last-N numeric input (or its "days" label) activates Last N days
+    byId.get("filterLastDays")!.dispatch("focus")
+    expect(byId.get("presetLastN")!.getAttribute("aria-pressed")).toBe("true")
+    expect(byId.get("presetToday")!.getAttribute("aria-pressed")).toBe("false")
+    byId.get("presetAll")!.dispatch("click")
+    expect(byId.get("presetAll")!.getAttribute("aria-pressed")).toBe("true")
+    byId.get("filterLastDays")!.dispatch("click")
+    expect(byId.get("presetLastN")!.getAttribute("aria-pressed")).toBe("true")
+
+    // Last N days with N=3 includes today, yesterday, twoDaysAgo (excludes tenDaysAgo)
+    byId.get("filterLastDays")!.value = "3"
+    byId.get("filterLastDays")!.dispatch("input")
+    expect(byId.get("presetLastN")!.getAttribute("aria-pressed")).toBe("true")
+    expect(byId.get("filterDateFrom")!.value).toBe(twoDaysAgo)
+    expect(byId.get("filterDateTo")!.value).toBe(today)
+    expect(byId.get("detailBody")!.innerHTML).toContain("now")
+    expect(byId.get("detailBody")!.innerHTML).toContain("mid")
+    expect(byId.get("detailBody")!.innerHTML).not.toContain("old")
+
+    // Manual date edit clears active preset highlight
+    byId.get("filterDateFrom")!.value = tenDaysAgo
+    byId.get("filterDateFrom")!.dispatch("change")
+    expect(byId.get("presetLastN")!.getAttribute("aria-pressed")).toBe("false")
+    expect(byId.get("presetAll")!.getAttribute("aria-pressed")).toBe("false")
+    expect(byId.get("detailBody")!.innerHTML).toContain("old")
+
+    // Reset restores All preset and full date range
+    byId.get("filterReset")!.dispatch("click")
+    expect(byId.get("presetAll")!.getAttribute("aria-pressed")).toBe("true")
+    expect(byId.get("filterDateFrom")!.value).toBe(tenDaysAgo)
+    expect(byId.get("filterDateTo")!.value).toBe(today)
+  })
+
+  test("filter panel separates time+reset, facets, and full-width search row with inline clear and active count", () => {
+    const rows = [
+      JSON.parse(rec({ messageKey: "alpha_key", providerId: "acp", modelId: "m1" })),
+      JSON.parse(rec({ messageKey: "beta_key", providerId: "opencode", modelId: "m2" })),
+    ]
+    const html = genHTML(rows, DEFAULT_COST)
+    expect(html).toContain('class="filter-panel"')
+    expect(html).toContain('class="fp-time-row"')
+    expect(html).toContain('class="fp-facets"')
+    expect(html).toContain('class="fp-search-row"')
+    expect(html).toContain('class="table-controls"')
+    expect(html.indexOf('id="summaryGrid"')).toBeLessThan(html.indexOf('class="filter-panel"'))
+    expect(html.indexOf('class="filter-panel"')).toBeLessThan(html.indexOf('class="model-mix"'))
+    expect(html.indexOf('id="filterReset"')).toBeLessThan(html.indexOf('class="fp-facets"'))
+    expect(html.indexOf('class="fp-facets"')).toBeLessThan(html.indexOf('class="fp-search-row"'))
+
+    const byId = runDashboard(html)
+    const resetBtn = byId.get("filterReset")!
+    const clearBtn = byId.get("filterSearchClear")!
+    const searchEl = byId.get("filterSearch")!
+
+    expect(resetBtn.textContent).toBe("Reset")
+    expect(resetBtn.getAttribute("data-active")).toBe("false")
+    expect(clearBtn.hidden).toBe(true)
+
+    byId.get("filterProvider")!.value = "acp"
+    byId.get("filterProvider")!.dispatch("change")
+    expect(resetBtn.textContent).toBe("Reset (1)")
+    expect(resetBtn.getAttribute("data-active")).toBe("true")
+
+    searchEl.value = "alpha"
+    searchEl.dispatch("input")
+    expect(clearBtn.hidden).toBe(false)
+    expect(resetBtn.textContent).toBe("Reset (2)")
+
+    // Inline clear clears search immediately and restores rows
+    clearBtn.dispatch("click")
+    expect(searchEl.value).toBe("")
+    expect(clearBtn.hidden).toBe(true)
+    expect(resetBtn.textContent).toBe("Reset (1)")
+
+    // Escape key in search also clears search
+    searchEl.value = "beta"
+    searchEl.dispatch("input")
+    expect(clearBtn.hidden).toBe(false)
+    searchEl.dispatch("keydown", { key: "Escape" })
+    expect(searchEl.value).toBe("")
+    expect(clearBtn.hidden).toBe(true)
+
+    resetBtn.dispatch("click")
+    expect(resetBtn.textContent).toBe("Reset")
+    expect(resetBtn.getAttribute("data-active")).toBe("false")
   })
 
   test("live refresh rebuilds filters without duplicating options, preserves user filters, and only extends pinned date range", async () => {
@@ -390,5 +599,82 @@ describe("genHTML (static vs live refresh behavior)", () => {
     ;(byId.get("btnRefresh")!.dispatch as (t: string) => void)("click")
     await Bun.sleep(10)
     expect(byId.get("filterDateTo")!.value).toBe("2026-01-01")
+  })
+
+  test("live refresh preserves provider filter and keeps Today / Last N days presets anchored", async () => {
+    const localDay = (offset: number) => {
+      const d = new Date()
+      d.setHours(12, 0, 0, 0)
+      d.setDate(d.getDate() + offset)
+      const pad = (n: number) => String(n).padStart(2, "0")
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+    }
+    const today = localDay(0)
+    const twoDaysAgo = localDay(-2)
+    const initial = [
+      JSON.parse(rec({ messageKey: "k_old", providerId: "acp", created: "2026-01-01T10:00:00.000+00:00" })),
+      JSON.parse(rec({ messageKey: "k_today", providerId: "acp", created: `${today}T10:00:00.000+00:00` })),
+    ]
+    const html = genHTML(initial, DEFAULT_COST, { live: true })
+    const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/)
+    expect(scriptMatch).toBeTruthy()
+
+    const { document, byId } = makeFakeDom()
+    const payloads = [
+      {
+        records: [
+          ...initial,
+          JSON.parse(rec({ messageKey: "k_other", providerId: "opencode", created: `${today}T11:00:00.000+00:00` })),
+          JSON.parse(rec({ messageKey: "k_mid", providerId: "acp", created: `${twoDaysAgo}T10:00:00.000+00:00` })),
+        ],
+        cost: DEFAULT_COST,
+        updatedAt: `${today}T11:05:00.000Z`,
+      },
+      {
+        records: [
+          ...initial,
+          JSON.parse(rec({ messageKey: "k_other", providerId: "opencode", created: `${today}T11:00:00.000+00:00` })),
+          JSON.parse(rec({ messageKey: "k_mid", providerId: "acp", created: `${twoDaysAgo}T10:00:00.000+00:00` })),
+        ],
+        cost: DEFAULT_COST,
+        updatedAt: `${today}T11:06:00.000Z`,
+      },
+    ]
+    const fakeFetch = async () => ({
+      ok: true,
+      status: 200,
+      headers: { get: () => `"${payloads.length}"` },
+      json: async () => payloads.shift(),
+    })
+
+    const runner = new Function("document", "fetch", "setInterval", "clearInterval", "setTimeout", "clearTimeout", scriptMatch![1])
+    runner(document, fakeFetch, () => 1, () => {}, setTimeout, clearTimeout)
+
+    byId.get("filterProvider")!.value = "acp"
+    byId.get("presetToday")!.dispatch("click")
+    expect(byId.get("filterDateFrom")!.value).toBe(today)
+    expect(byId.get("filterDateTo")!.value).toBe(today)
+
+    // Refresh #1 keeps Today preset and filterProvider = acp
+    byId.get("btnRefresh")!.dispatch("click")
+    await Bun.sleep(10)
+    expect(byId.get("filterProvider")!.value).toBe("acp")
+    expect(byId.get("presetToday")!.getAttribute("aria-pressed")).toBe("true")
+    expect(byId.get("filterDateFrom")!.value).toBe(today)
+    expect(byId.get("filterDateTo")!.value).toBe(today)
+    expect(byId.get("detailBody")!.innerHTML).toContain("k_today")
+    expect(byId.get("detailBody")!.innerHTML).not.toContain("k_other")
+    expect(byId.get("detailBody")!.innerHTML).not.toContain("k_mid")
+
+    // Switch to Last 3 days and refresh #2 -> keeps Last 3 days anchored
+    byId.get("filterLastDays")!.value = "3"
+    byId.get("filterLastDays")!.dispatch("input")
+    byId.get("btnRefresh")!.dispatch("click")
+    await Bun.sleep(10)
+    expect(byId.get("presetLastN")!.getAttribute("aria-pressed")).toBe("true")
+    expect(byId.get("filterDateFrom")!.value).toBe(twoDaysAgo)
+    expect(byId.get("filterDateTo")!.value).toBe(today)
+    expect(byId.get("detailBody")!.innerHTML).toContain("k_mid")
+    expect(byId.get("detailBody")!.innerHTML).not.toContain("k_old")
   })
 })

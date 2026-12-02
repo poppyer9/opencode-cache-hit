@@ -346,7 +346,7 @@ bun scripts/timeline-dashboard.ts --serve
 
 默认日志目录与插件 `timeline.dir` 一致（`~/.local/share/opencode/logs/cache-hit/`）。
 
-仪表盘的 Per-Call 表格新增 **Producer** 列与筛选器：`opencode/<version>`、`pi`、`dsh` 写入同一目录时仍可区分（没有该字段的旧记录显示为 `unknown`）。
+仪表盘的 Per-Call 表格新增 **Producer** 列与筛选器：`opencode/<version>`、`pi`、`dsh` 写入同一目录时仍可区分（没有该字段的旧记录显示为 `unknown`）。筛选面板还提供 **All / Today / Last N days** 快捷时间筛选与自定义日期范围、位于 **Model** 之前的独立 **Provider** 筛选器（缺失 `providerId` 回退为 `unknown`）、独立成行且带一键清空按钮的搜索栏，以及带生效条件计数的右上角 **Reset** 按钮。
 
 摘要区还包含 **Model Mix** 面板，按总 token 占比（input + output + cache read + cache write）对模型排序，每个模型显示占比条、百分比和紧凑 token 数；随当前筛选条件更新。
 
