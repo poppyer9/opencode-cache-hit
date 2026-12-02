@@ -26,6 +26,7 @@ import {
 } from "../src/format-cost.ts"
 import { loadPluginConfig } from "../src/load-config.ts"
 import { recomputeRecordCost } from "../src/dynamic-pricing/recompute.ts"
+import { pushDedupedRecord } from "./dedupe-records.ts"
 import type { DynamicPricingConfig } from "../src/dynamic-pricing/types.ts"
 import type { LlmCallRecord } from "../src/timeline/types.ts"
 import type { ProviderInfo } from "../src/types.ts"
@@ -270,24 +271,7 @@ export async function loadRecords(paths: string[]): Promise<LlmCallRecord[]> {
           skippedInvalid++
           continue
         }
-        const key = typeof parsed.messageKey === "string" ? parsed.messageKey : ""
-        if (key) {
-          const prevIdx = indexByKey.get(key)
-          if (prevIdx !== undefined) {
-            // Same message logged repeatedly (mid-stream flushes with flushIncomplete): keep the
-            // newest by recordedAt — parsed, since the strings carry local offsets and paths sort
-            // oldest rotation backups last — but never let an incomplete one replace a complete one.
-            const prev = records[prevIdx]
-            if (prev.isComplete && !parsed.isComplete) continue
-            const at = Date.parse(typeof parsed.recordedAt === "string" ? parsed.recordedAt : "") || 0
-            const prevAt = Date.parse(typeof prev.recordedAt === "string" ? prev.recordedAt : "") || 0
-            if (at < prevAt) continue
-            records[prevIdx] = parsed
-            continue
-          }
-          indexByKey.set(key, records.length)
-        }
-        records.push(parsed)
+        pushDedupedRecord(records, indexByKey, parsed)
       } catch {
         skippedMalformed++
       }
