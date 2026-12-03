@@ -157,6 +157,7 @@ type FakeEl = {
   disabled: boolean
   hidden: boolean
   textContent: string
+  title: string
   innerHTML: string
   style: Record<string, string>
   dataset: Record<string, string>
@@ -192,6 +193,7 @@ function makeFakeDom() {
       disabled: false,
       hidden: false,
       textContent: "",
+      title: "",
       innerHTML: "",
       style: {},
       dataset: {},
@@ -222,6 +224,7 @@ function makeFakeDom() {
         listeners.set(type, list)
       },
       dispatch(type: string, extra?: Record<string, unknown>) {
+        if (el.disabled && type === "click") return
         for (const fn of listeners.get(type) ?? []) fn({ target: el, ...extra })
       },
       getContext() {
@@ -245,6 +248,8 @@ function makeFakeDom() {
     "filterDateTo",
     "presetAll",
     "presetToday",
+    "dayPrev",
+    "dayNext",
     "presetLastN",
     "presetLastNWrap",
     "filterSearch",
@@ -279,6 +284,14 @@ function makeFakeDom() {
     },
   }
   return { document, byId }
+}
+
+function localDay(offset: number) {
+  const d = new Date()
+  d.setHours(12, 0, 0, 0)
+  d.setDate(d.getDate() + offset)
+  const pad = (n: number) => String(n).padStart(2, "0")
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 }
 
 function runDashboard(html: string) {
@@ -391,13 +404,6 @@ describe("genHTML (static vs live refresh behavior)", () => {
   })
 
   test("time presets support All, Today, and custom Last N days with manual date override", () => {
-    const localDay = (offset: number) => {
-      const d = new Date()
-      d.setHours(12, 0, 0, 0)
-      d.setDate(d.getDate() + offset)
-      const pad = (n: number) => String(n).padStart(2, "0")
-      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
-    }
     const today = localDay(0)
     const twoDaysAgo = localDay(-2)
     const tenDaysAgo = localDay(-10)
@@ -602,13 +608,6 @@ describe("genHTML (static vs live refresh behavior)", () => {
   })
 
   test("live refresh preserves provider filter and keeps Today / Last N days presets anchored", async () => {
-    const localDay = (offset: number) => {
-      const d = new Date()
-      d.setHours(12, 0, 0, 0)
-      d.setDate(d.getDate() + offset)
-      const pad = (n: number) => String(n).padStart(2, "0")
-      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
-    }
     const today = localDay(0)
     const twoDaysAgo = localDay(-2)
     const initial = [
@@ -676,5 +675,143 @@ describe("genHTML (static vs live refresh behavior)", () => {
     expect(byId.get("filterDateTo")!.value).toBe(today)
     expect(byId.get("detailBody")!.innerHTML).toContain("k_mid")
     expect(byId.get("detailBody")!.innerHTML).not.toContain("k_old")
+  })
+
+  test("day stepper (< Today >) steps calendar days, respects bounds, and stays pinned across live refresh", async () => {
+    const today = localDay(0)
+    const yesterday = localDay(-1)
+    const twoDaysAgo = localDay(-2)
+    const rows = [
+      JSON.parse(rec({ messageKey: "d2", created: `${twoDaysAgo}T10:00:00.000+00:00` })),
+      JSON.parse(rec({ messageKey: "d1", created: `${yesterday}T10:00:00.000+00:00` })),
+      JSON.parse(rec({ messageKey: "d0", created: `${today}T10:00:00.000+00:00` })),
+    ]
+    const html = genHTML(rows, DEFAULT_COST, { live: true })
+    expect(html).toContain('class="fp-day-nav"')
+    expect(html).toContain('id="dayPrev"')
+    expect(html).toContain('id="dayNext"')
+    // Day stepper sits between range presets and date inputs
+    expect(html.indexOf('class="fp-presets"')).toBeLessThan(html.indexOf('class="fp-day-nav"'))
+    expect(html.indexOf('class="fp-day-nav"')).toBeLessThan(html.indexOf('class="fp-dates"'))
+
+    const byId = runDashboard(html)
+    const dayPrev = byId.get("dayPrev")!
+    const dayNext = byId.get("dayNext")!
+    const presetToday = byId.get("presetToday")!
+
+    // Default All ends at today -> > is disabled, < jumps to yesterday
+    expect(dayNext.disabled).toBe(true)
+    expect(dayNext.title).toBe("Already at latest day")
+    expect(dayPrev.disabled).toBe(false)
+    expect(dayPrev.title).toBe(`Previous day (${yesterday})`)
+
+    dayPrev.dispatch("click")
+    expect(byId.get("filterDateFrom")!.value).toBe(yesterday)
+    expect(byId.get("filterDateTo")!.value).toBe(yesterday)
+    expect(presetToday.getAttribute("aria-pressed")).toBe("false")
+    expect(presetToday.classList.contains("active")).toBe(false)
+    expect(byId.get("filterReset")!.textContent).toBe("Reset (1)")
+    expect(dayNext.disabled).toBe(false)
+    expect(dayNext.title).toBe(`Next day (${today})`)
+    expect(dayPrev.disabled).toBe(false)
+    expect(byId.get("detailBody")!.innerHTML).toContain("d1")
+    expect(byId.get("detailBody")!.innerHTML).not.toContain("d0")
+    expect(byId.get("detailBody")!.innerHTML).not.toContain("d2")
+
+    // Step < to earliest day -> < disables at fullMinDate
+    dayPrev.dispatch("click")
+    expect(byId.get("filterDateFrom")!.value).toBe(twoDaysAgo)
+    expect(byId.get("filterDateTo")!.value).toBe(twoDaysAgo)
+    expect(dayPrev.disabled).toBe(true)
+    expect(dayPrev.title).toBe("No earlier dates")
+    expect(dayNext.disabled).toBe(false)
+    expect(byId.get("detailBody")!.innerHTML).toContain("d2")
+
+    // Step > back to yesterday, then > to today -> Today becomes active and > disables
+    dayNext.dispatch("click")
+    expect(byId.get("filterDateFrom")!.value).toBe(yesterday)
+    expect(byId.get("filterDateTo")!.value).toBe(yesterday)
+    expect(presetToday.getAttribute("aria-pressed")).toBe("false")
+
+    dayNext.dispatch("click")
+    expect(byId.get("filterDateFrom")!.value).toBe(today)
+    expect(byId.get("filterDateTo")!.value).toBe(today)
+    expect(presetToday.getAttribute("aria-pressed")).toBe("true")
+    expect(presetToday.classList.contains("active")).toBe(true)
+    expect(dayNext.disabled).toBe(true)
+    expect(byId.get("detailBody")!.innerHTML).toContain("d0")
+
+    // From All/Last N, Today snaps to today and < steps to yesterday
+    byId.get("presetAll")!.dispatch("click")
+    expect(dayNext.disabled).toBe(true)
+    dayPrev.dispatch("click")
+    expect(byId.get("filterDateFrom")!.value).toBe(yesterday)
+    presetToday.dispatch("click")
+    expect(byId.get("filterDateFrom")!.value).toBe(today)
+    expect(presetToday.getAttribute("aria-pressed")).toBe("true")
+  })
+
+  test("day stepper anchors to To on historical static exports and stays pinned when live data adds a new day", async () => {
+    const today = localDay(0)
+    const yesterday = localDay(-1)
+    const twoDaysAgo = localDay(-2)
+
+    // Historical export (All = 2026-01-01..2026-01-05): first < lands on To (2026-01-05)
+    const pastRows = [
+      JSON.parse(rec({ messageKey: "p1", created: "2026-01-01T10:00:00.000+00:00" })),
+      JSON.parse(rec({ messageKey: "p5", created: "2026-01-05T10:00:00.000+00:00" })),
+    ]
+    const pastById = runDashboard(genHTML(pastRows, DEFAULT_COST))
+    pastById.get("dayPrev")!.dispatch("click")
+    expect(pastById.get("filterDateFrom")!.value).toBe("2026-01-05")
+    expect(pastById.get("filterDateTo")!.value).toBe("2026-01-05")
+    pastById.get("dayPrev")!.dispatch("click")
+    expect(pastById.get("filterDateFrom")!.value).toBe("2026-01-04")
+    pastById.get("dayNext")!.dispatch("click")
+    expect(pastById.get("filterDateFrom")!.value).toBe("2026-01-05")
+
+    // Empty dataset disables both < and >
+    const emptyById = runDashboard(genHTML([], DEFAULT_COST))
+    expect(emptyById.get("dayPrev")!.disabled).toBe(true)
+    expect(emptyById.get("dayPrev")!.title).toBe("No earlier dates")
+    expect(emptyById.get("dayNext")!.disabled).toBe(true)
+    expect(emptyById.get("dayNext")!.title).toBe("Already at latest day")
+
+    // Live refresh: user pins yesterday when yesterday === fullMaxDate, then today arrives
+    const initial = [
+      JSON.parse(rec({ messageKey: "k_prev", created: `${twoDaysAgo}T10:00:00.000+00:00` })),
+      JSON.parse(rec({ messageKey: "k_yest", created: `${yesterday}T10:00:00.000+00:00` })),
+    ]
+    const liveHtml = genHTML(initial, DEFAULT_COST, { live: true })
+    const scriptMatch = liveHtml.match(/<script>([\s\S]*?)<\/script>/)
+    expect(scriptMatch).toBeTruthy()
+    const { document, byId } = makeFakeDom()
+    const fakeFetch = async () => ({
+      ok: true,
+      status: 200,
+      headers: { get: () => '"v2"' },
+      json: async () => ({
+        records: [
+          ...initial,
+          JSON.parse(rec({ messageKey: "k_today", created: `${today}T10:00:00.000+00:00` })),
+        ],
+        cost: DEFAULT_COST,
+        updatedAt: `${today}T10:05:00.000Z`,
+      }),
+    })
+    const runner = new Function("document", "fetch", "setInterval", "clearInterval", "setTimeout", "clearTimeout", scriptMatch![1])
+    runner(document, fakeFetch, () => 1, () => {}, () => 1, () => {})
+
+    byId.get("dayPrev")!.dispatch("click")
+    expect(byId.get("filterDateFrom")!.value).toBe(yesterday)
+    expect(byId.get("filterDateTo")!.value).toBe(yesterday)
+    expect(byId.get("dayNext")!.disabled).toBe(false)
+
+    byId.get("btnRefresh")!.dispatch("click")
+    await Bun.sleep(10)
+    expect(byId.get("filterDateFrom")!.value).toBe(yesterday)
+    expect(byId.get("filterDateTo")!.value).toBe(yesterday)
+    expect(byId.get("detailBody")!.innerHTML).toContain("k_yest")
+    expect(byId.get("detailBody")!.innerHTML).not.toContain("k_today")
   })
 })

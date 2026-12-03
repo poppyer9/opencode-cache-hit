@@ -373,6 +373,12 @@ h2{font-size:16px;margin:24px 0 8px;color:#e6edf3;border-bottom:1px solid #30363
 .fp-preset{background:transparent;color:#8b949e;border:1px solid transparent;border-radius:4px;padding:4px 10px;font-size:12px;font-weight:500;cursor:pointer;line-height:1.2}
 .fp-preset:hover{color:#e6edf3;background:#161b22}
 .fp-preset.active{background:#1f6feb33;color:#58a6ff;border-color:#388bfd66}
+.fp-day-nav{display:inline-flex;align-items:center;gap:1px;background:#0d1117;border:1px solid #30363d;border-radius:6px;padding:2px}
+.fp-day-step{padding:4px 8px;min-width:26px;text-align:center;font-size:14px;line-height:1.1}
+.fp-day-nav .fp-day-today{border-left:1px solid #21262d;border-right:1px solid #21262d;border-radius:3px}
+.fp-day-nav .fp-day-today.active{border-color:#388bfd66;border-radius:4px}
+.fp-day-step:disabled{color:#484f58;cursor:not-allowed}
+.fp-day-step:disabled:hover{color:#484f58;background:transparent}
 .fp-last-n{display:inline-flex;align-items:center;gap:4px;border-radius:4px;padding-right:8px;border:1px solid transparent;cursor:pointer}
 .fp-last-n:hover:not(.active){background:#161b22}
 .fp-last-n:hover:not(.active) .fp-preset,.fp-last-n:hover:not(.active) .fp-unit{color:#e6edf3}
@@ -461,12 +467,16 @@ tr:hover td{background:#1c2128}
     <span class="fp-group-label">Time</span>
     <div class="fp-presets" role="group" aria-label="Date range presets">
       <button type="button" class="fp-preset active" id="presetAll" data-range="all" aria-pressed="true">All</button>
-      <button type="button" class="fp-preset" id="presetToday" data-range="today" aria-pressed="false">Today</button>
       <span class="fp-last-n" id="presetLastNWrap">
         <button type="button" class="fp-preset" id="presetLastN" data-range="lastN" aria-pressed="false">Last</button>
         <input type="number" class="fp-last-input" id="filterLastDays" min="1" max="3650" step="1" value="7" aria-label="Last N days">
         <label for="filterLastDays" class="fp-unit">days</label>
       </span>
+    </div>
+    <div class="fp-day-nav" role="group" aria-label="Single day navigation">
+      <button type="button" class="fp-preset fp-day-step" id="dayPrev" aria-label="Previous day" title="Previous day">&#8249;</button>
+      <button type="button" class="fp-preset fp-day-today" id="presetToday" data-range="today" aria-pressed="false">Today</button>
+      <button type="button" class="fp-preset fp-day-step" id="dayNext" aria-label="Next day" title="Next day">&#8250;</button>
     </div>
     <div class="fp-dates">
       <input type="date" id="filterDateFrom" aria-label="From date">
@@ -772,12 +782,56 @@ function uniqueSortedDates() {
   return RAW_DATA.map(function(r){return r.created.slice(0,10)}).filter(function(d,i,a){return a.indexOf(d)===i}).sort()
 }
 
+function fmtLocalDate(d) {
+  var pad = function(n){ return String(n).padStart(2, "0") }
+  return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate())
+}
+
 function localDateStr(offsetDays) {
   var d = new Date()
   d.setHours(12, 0, 0, 0)
   d.setDate(d.getDate() + (offsetDays || 0))
-  var pad = function(n){ return String(n).padStart(2, "0") }
-  return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate())
+  return fmtLocalDate(d)
+}
+
+function shiftDateStr(dateStr, deltaDays) {
+  var parts = dateStr.split("-")
+  var d = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]), 12, 0, 0, 0)
+  d.setDate(d.getDate() + deltaDays)
+  return fmtLocalDate(d)
+}
+
+function dayStepTargets() {
+  var today = localDateStr(0)
+  var df = document.getElementById("filterDateFrom").value
+  var dt = document.getElementById("filterDateTo").value
+  var maxDay = (fullMaxDate && fullMaxDate > today) ? fullMaxDate : today
+  var minDay = fullMinDate || ""
+  var prev = null
+  var next = null
+  if (df && dt && df === dt) {
+    prev = shiftDateStr(df, -1)
+    next = shiftDateStr(df, 1)
+  } else {
+    prev = (dt && dt < today) ? dt : shiftDateStr(today, -1)
+    if (dt && dt < maxDay) {
+      var cand = shiftDateStr(dt, 1)
+      next = cand > maxDay ? maxDay : cand
+    }
+  }
+  if (prev && (!minDay || prev < minDay)) prev = null
+  if (next && next > maxDay) next = null
+  return { prev: prev, next: next }
+}
+
+function syncDayNav() {
+  var targets = dayStepTargets()
+  var prevBtn = document.getElementById("dayPrev")
+  var nextBtn = document.getElementById("dayNext")
+  prevBtn.disabled = !targets.prev
+  prevBtn.title = targets.prev ? "Previous day (" + targets.prev + ")" : "No earlier dates"
+  nextBtn.disabled = !targets.next
+  nextBtn.title = targets.next ? "Next day (" + targets.next + ")" : "Already at latest day"
 }
 
 function readLastDays() {
@@ -802,6 +856,7 @@ function syncPresetChrome() {
     el.classList.toggle("active", on)
   })
   document.getElementById("presetLastNWrap").classList.toggle("active", activeDatePreset === "lastN")
+  syncDayNav()
 }
 
 function applyDatePreset(preset, commitInput) {
@@ -879,8 +934,10 @@ function populateFilters(preserve) {
       var newMax = dates[dates.length-1]
       var fromEl = document.getElementById("filterDateFrom")
       var toEl = document.getElementById("filterDateTo")
-      if (!fromEl.value) fromEl.value = newMin
-      if (!toEl.value || toEl.value === fullMaxDate) toEl.value = newMax
+      if (activeDatePreset !== "day") {
+        if (!fromEl.value) fromEl.value = newMin
+        if (!toEl.value || toEl.value === fullMaxDate) toEl.value = newMax
+      }
       fullMinDate = newMin
       fullMaxDate = newMax
       syncPresetChrome()
@@ -1231,12 +1288,29 @@ function activateLastN() {
   refresh()
 }
 
+function stepDay(delta) {
+  var targets = dayStepTargets()
+  var target = delta < 0 ? targets.prev : targets.next
+  if (!target) return
+  if (target === localDateStr(0)) {
+    applyDatePreset("today", false)
+  } else {
+    activeDatePreset = "day"
+    document.getElementById("filterDateFrom").value = target
+    document.getElementById("filterDateTo").value = target
+    syncPresetChrome()
+  }
+  refresh()
+}
+
 var searchTimer = null
 document.getElementById("toggleStack").addEventListener("change", refresh)
 document.getElementById("filterDateFrom").addEventListener("change", onManualDateChange)
 document.getElementById("filterDateTo").addEventListener("change", onManualDateChange)
 document.getElementById("presetAll").addEventListener("click", function(){ applyDatePreset("all", false); refresh() })
+document.getElementById("dayPrev").addEventListener("click", function(){ stepDay(-1) })
 document.getElementById("presetToday").addEventListener("click", function(){ applyDatePreset("today", false); refresh() })
+document.getElementById("dayNext").addEventListener("click", function(){ stepDay(1) })
 document.getElementById("presetLastN").addEventListener("click", activateLastN)
 document.getElementById("presetLastNWrap").addEventListener("click", activateLastN)
 document.getElementById("filterLastDays").addEventListener("focus", activateLastN)
