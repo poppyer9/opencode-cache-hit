@@ -40,6 +40,7 @@ Default output: `/tmp/timeline-dashboard-YYYY-MM-DD-HHmmss.html` (timestamp suff
 
 **Features:**
 - Summary cards follow active filters (records, tokens, cost, avg hit rate)
+- Activity Heatmap (between Filters and Model Mix): 53-week GitHub-style calendar grid with `Tokens` / `Calls` / `Cost` / `Hit %` metric switcher; follows facet/search filters, dims out-of-range dates, and lets you click any day to filter to that single day (click again to clear)
 - Model Mix panel: ranked share of total tokens per model (colored bar, percentage, compact token count), also follows filters
 - Time (`All` / `Last N days`, `< Today >` single-day stepper, and custom date range) / session / scope / producer / provider / model / text search filters
 - 3 Chart.js charts: token volume (stacked bar), hit rate + cost (dual axis), duration (bar)
@@ -116,3 +117,11 @@ bun scripts/fetch-deepseek-pricing.ts --usd --rate 6.77 # USD (divided by rate)
 ```
 
 Output is JSON to merge under `"dynamicPricing"`; non-USD `levels` are converted to internal USD at config load using `cost.rate`.
+
+## `render-dashboard-screenshot.ts`
+
+Regenerates `docs/assets/cache-hit-dashboard.png` with deterministic synthetic data (see [render-dashboard-screenshot.md](render-dashboard-screenshot.md)):
+
+```bash
+bun scripts/render-dashboard-screenshot.ts
+```

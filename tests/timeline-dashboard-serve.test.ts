@@ -239,6 +239,13 @@ function makeFakeDom() {
     "subtitle",
     "costNote",
     "summaryGrid",
+    "heatmapGrid",
+    "heatmapMeta",
+    "heatmapLegend",
+    "hmMetricTokens",
+    "hmMetricCalls",
+    "hmMetricCost",
+    "hmMetricHit",
     "modelMixMeta",
     "modelMixRows",
     "thSessionCost",
@@ -813,5 +820,144 @@ describe("genHTML (static vs live refresh behavior)", () => {
     expect(byId.get("filterDateTo")!.value).toBe(yesterday)
     expect(byId.get("detailBody")!.innerHTML).toContain("k_yest")
     expect(byId.get("detailBody")!.innerHTML).not.toContain("k_today")
+  })
+
+  test("calendar heatmap sits between filter panel and model mix, switches metrics, filters on day click, and survives live refresh", async () => {
+    const today = localDay(0)
+    const yesterday = localDay(-1)
+    const twoDaysAgo = localDay(-2)
+    const rows = [
+      // twoDaysAgo: 1 call, high tokens (1000), low cost (0.01), low hit (20%)
+      JSON.parse(rec({ messageKey: "h_t2", providerId: "acp", created: `${twoDaysAgo}T10:00:00.000+00:00`, input: 800, output: 0, cacheRead: 200, cacheWrite: 0, cost: 0.01, hitPercent: 20 })),
+      // yesterday: 2 calls, medium tokens (300 total), highest cost (0.50), high hit (95%)
+      JSON.parse(rec({ messageKey: "h_y1", providerId: "acp", created: `${yesterday}T10:00:00.000+00:00`, input: 10, output: 10, cacheRead: 130, cacheWrite: 0, cost: 0.25, hitPercent: 95 })),
+      JSON.parse(rec({ messageKey: "h_y2", providerId: "opencode", created: `${yesterday}T11:00:00.000+00:00`, input: 10, output: 10, cacheRead: 130, cacheWrite: 0, cost: 0.25, hitPercent: 95 })),
+      // today: 1 call, small tokens (100), skippedForHit=true (no plottable hit)
+      JSON.parse(rec({ messageKey: "h_d0", providerId: "acp", created: `${today}T10:00:00.000+00:00`, input: 100, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0.02, hitPercent: null, skippedForHit: true })),
+    ]
+    const html = genHTML(rows, DEFAULT_COST, { live: true })
+
+    // Placement: summaryGrid -> filter-panel -> activity-heatmap -> model-mix
+    expect(html).toContain('class="activity-heatmap"')
+    expect(html.indexOf('class="filter-panel"')).toBeLessThan(html.indexOf('class="activity-heatmap"'))
+    expect(html.indexOf('class="activity-heatmap"')).toBeLessThan(html.indexOf('class="model-mix"'))
+
+    const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/)
+    expect(scriptMatch).toBeTruthy()
+    const { document, byId } = makeFakeDom()
+    const fakeFetch = async () => ({
+      ok: true,
+      status: 200,
+      headers: { get: () => '"v2"' },
+      json: async () => ({
+        records: [
+          ...rows,
+          JSON.parse(rec({ messageKey: "h_y3", providerId: "acp", created: `${yesterday}T12:00:00.000+00:00`, input: 1500, output: 0, cacheRead: 500, cacheWrite: 0, cost: 0.80, hitPercent: 25 })),
+        ],
+        cost: DEFAULT_COST,
+        updatedAt: `${today}T12:05:00.000Z`,
+      }),
+    })
+    const runner = new Function("document", "fetch", "setInterval", "clearInterval", "setTimeout", "clearTimeout", scriptMatch![1])
+    runner(document, fakeFetch, () => 1, () => {}, () => 1, () => {})
+
+    const grid = byId.get("heatmapGrid")!
+    const meta = byId.get("heatmapMeta")!
+    const legend = byId.get("heatmapLegend")!
+
+    // Default metric = tokens: twoDaysAgo (1000) is level 4, today (100) is level 1
+    expect(byId.get("hmMetricTokens")!.getAttribute("aria-pressed")).toBe("true")
+    expect(grid.innerHTML).toContain(`data-date="${twoDaysAgo}" data-level="4"`)
+    expect(grid.innerHTML).toContain(`data-date="${today}" data-level="1"`)
+    expect(meta.textContent).toContain("3 active days")
+    expect(meta.textContent).toContain("4 calls")
+    expect(legend.innerHTML).toContain("Less")
+    expect(legend.innerHTML).toContain("More")
+
+    // Switch metric to calls: yesterday (2 calls) is level 4, others (1 call) are level 1
+    byId.get("hmMetricCalls")!.dispatch("click")
+    expect(byId.get("hmMetricCalls")!.getAttribute("aria-pressed")).toBe("true")
+    expect(byId.get("hmMetricTokens")!.getAttribute("aria-pressed")).toBe("false")
+    expect(grid.innerHTML).toContain(`data-date="${yesterday}" data-level="4"`)
+    expect(grid.innerHTML).toContain(`data-date="${twoDaysAgo}" data-level="1"`)
+
+    // Switch metric to cost: yesterday (0.50) is level 4, twoDaysAgo (0.01) is level 1
+    byId.get("hmMetricCost")!.dispatch("click")
+    expect(grid.innerHTML).toContain(`data-date="${yesterday}" data-level="4"`)
+    expect(grid.innerHTML).toContain(`data-date="${twoDaysAgo}" data-level="1"`)
+
+    // Switch metric to hit: yesterday (95%) -> level 4, twoDaysAgo (20%) -> level 1, today (skipped) -> level 0
+    byId.get("hmMetricHit")!.dispatch("click")
+    expect(grid.innerHTML).toContain('data-mode="hit"')
+    expect(grid.innerHTML).toContain(`data-date="${yesterday}" data-level="4"`)
+    expect(grid.innerHTML).toContain(`data-date="${twoDaysAgo}" data-level="1"`)
+    expect(grid.innerHTML).toContain(`data-date="${today}" data-level="0"`)
+    expect(legend.innerHTML).toContain("&gt;90%")
+
+    // Facet filter narrows heatmap data (acp excludes opencode's yesterday call)
+    byId.get("hmMetricCalls")!.dispatch("click")
+    byId.get("filterProvider")!.value = "acp"
+    byId.get("filterProvider")!.dispatch("change")
+    expect(meta.textContent).toContain("3 calls")
+    // All 3 days now have 1 acp call -> equal positive values get level 4
+    expect(grid.innerHTML).toContain(`data-date="${yesterday}" data-level="4"`)
+    expect(grid.innerHTML).toContain(`data-date="${twoDaysAgo}" data-level="4"`)
+    byId.get("filterProvider")!.value = "all"
+    byId.get("filterProvider")!.dispatch("change")
+
+    // Clicking a day cell selects that single day, dims others, and clicking again restores All
+    const clickCell = (dateStr: string) => {
+      const target = {
+        getAttribute: (k: string) => (k === "data-date" ? dateStr : null),
+        closest: (sel: string) => (sel === ".hm-cell" ? target : null),
+      }
+      grid.dispatch("click", { target })
+    }
+    clickCell(yesterday)
+    expect(byId.get("filterDateFrom")!.value).toBe(yesterday)
+    expect(byId.get("filterDateTo")!.value).toBe(yesterday)
+    expect(byId.get("filterReset")!.textContent).toBe("Reset (1)")
+    expect(grid.innerHTML).toContain(`data-date="${yesterday}"`)
+    expect(grid.innerHTML).toMatch(new RegExp(`class="hm-cell hm-selected"[^>]*data-date="${yesterday}"`))
+    expect(grid.innerHTML).toMatch(new RegExp(`class="hm-cell hm-dim"[^>]*data-date="${twoDaysAgo}"`))
+    expect(byId.get("detailBody")!.innerHTML).toContain("h_y1")
+    expect(byId.get("detailBody")!.innerHTML).not.toContain("h_t2")
+
+    // Live refresh preserves metric mode (calls) and pinned day (yesterday), while updating yesterday's data
+    byId.get("btnRefresh")!.dispatch("click")
+    await Bun.sleep(10)
+    expect(byId.get("hmMetricCalls")!.getAttribute("aria-pressed")).toBe("true")
+    expect(byId.get("filterDateFrom")!.value).toBe(yesterday)
+    expect(meta.textContent).toContain("5 calls")
+    expect(byId.get("detailBody")!.innerHTML).toContain("h_y3")
+
+    // Clicking the already-selected day toggles back to All
+    clickCell(yesterday)
+    expect(byId.get("presetAll")!.getAttribute("aria-pressed")).toBe("true")
+    expect(byId.get("filterDateFrom")!.value).toBe(twoDaysAgo)
+    expect(byId.get("filterDateTo")!.value).toBe(today)
+
+    // Empty dataset renders 0 active days cleanly
+    const emptyById = runDashboard(genHTML([], DEFAULT_COST))
+    expect(emptyById.get("heatmapMeta")!.textContent).toContain("0 active days")
+
+    // Max-tied days still receive level 4, and month label spans never overflow column 54
+    const fourDaysAgo = localDay(-4)
+    const threeDaysAgo = localDay(-3)
+    const tieRows = [
+      JSON.parse(rec({ messageKey: "t_low", created: `${fourDaysAgo}T10:00:00.000+00:00`, input: 10, output: 0, cacheRead: 0, cacheWrite: 0 })),
+      JSON.parse(rec({ messageKey: "t_m1", created: `${threeDaysAgo}T10:00:00.000+00:00`, input: 1000, output: 0, cacheRead: 0, cacheWrite: 0 })),
+      JSON.parse(rec({ messageKey: "t_m2", created: `${twoDaysAgo}T10:00:00.000+00:00`, input: 1000, output: 0, cacheRead: 0, cacheWrite: 0 })),
+      JSON.parse(rec({ messageKey: "t_m3", created: `${yesterday}T10:00:00.000+00:00`, input: 1000, output: 0, cacheRead: 0, cacheWrite: 0 })),
+      JSON.parse(rec({ messageKey: "t_m4", created: `${today}T10:00:00.000+00:00`, input: 1000, output: 0, cacheRead: 0, cacheWrite: 0 })),
+    ]
+    const tieById = runDashboard(genHTML(tieRows, DEFAULT_COST))
+    const tieGrid = tieById.get("heatmapGrid")!.innerHTML
+    expect(tieGrid).toContain(`data-date="${fourDaysAgo}" data-level="1"`)
+    expect(tieGrid).toContain(`data-date="${threeDaysAgo}" data-level="4"`)
+    expect(tieGrid).toContain(`data-date="${today}" data-level="4"`)
+    for (const m of tieGrid.matchAll(/grid-column:(\d+) \/ span (\d+)/g)) {
+      expect(Number(m[1]) + Number(m[2]) - 1).toBeLessThanOrEqual(54)
+    }
   })
 })
