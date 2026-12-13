@@ -5,22 +5,32 @@ import { isToolSummaryEnabled, type PluginConfig } from "./plugin-config.ts"
 import { loadPluginConfig } from "./load-config.ts"
 import { hasMessageUsage, mergeHistoryMessage } from "./session-messages.ts"
 import { createTimelineCollector } from "./timeline/collector.ts"
+import { readTimelineSessionMessages } from "./timeline/reader.ts"
+import { resolveTimelineDir } from "./timeline/writer.ts"
 import { createToolTimingTracker } from "./tool-timing.ts"
 import type { AssistantMessage, TuiApi } from "./types.ts"
 
 const MAX_STICKY_SESSIONS = 100
+const MAX_HYDRATED_SESSIONS = 500
 
-function recordStickyMessage(store: Map<string, AssistantMessage[]>, sid: string, msg: AssistantMessage) {
-  if (!sid || msg.role !== "assistant" || !hasMessageUsage([msg])) return
-  const existing = store.get(sid) ?? []
-  const next = mergeHistoryMessage(existing, msg)
+function writeStickyMessages(
+  store: Map<string, AssistantMessage[]>,
+  sid: string,
+  messages: AssistantMessage[],
+) {
   store.delete(sid)
-  store.set(sid, next)
+  store.set(sid, messages)
   while (store.size > MAX_STICKY_SESSIONS) {
     const oldest = store.keys().next().value
     if (oldest === undefined) break
     store.delete(oldest)
   }
+}
+
+function recordStickyMessage(store: Map<string, AssistantMessage[]>, sid: string, msg: AssistantMessage) {
+  if (!sid || msg.role !== "assistant" || !hasMessageUsage([msg])) return
+  const existing = store.get(sid) ?? []
+  writeStickyMessages(store, sid, mergeHistoryMessage(existing, msg))
 }
 
 export type PluginRuntime = {
@@ -29,6 +39,7 @@ export type PluginRuntime = {
   readonly instantSpeed: InstantSpeedTracker
   seedTtftFromParts: (msg: AssistantMessage) => void
   sampleStream: (messageID: string) => void
+  rehydrateSession: (sid: string) => Promise<boolean>
   setActiveSession: (rootId: string, childIds: readonly string[]) => void
   setConfig: (config: PluginConfig) => void
   onFirstPart: (cb: () => void) => () => void
@@ -46,8 +57,11 @@ export function createPluginRuntime(api: TuiApi): PluginRuntime {
   let config: PluginConfig = loadPluginConfig()
   let activeRootId = ""
   let activeChildIds: readonly string[] = []
+  let disposed = false
   const firstPartListeners = new Set<() => void>()
   const stickyStore = new Map<string, AssistantMessage[]>()
+  const hydratedSessions = new Set<string>()
+  const rehydrating = new Map<string, Promise<boolean>>()
 
   const firstPartTracker = createFirstPartTimeTracker()
   const toolTiming = createToolTimingTracker({
@@ -156,12 +170,49 @@ export function createPluginRuntime(api: TuiApi): PluginRuntime {
     itlTracker.trackChunk(event.messageID)
   })
 
+  const rehydrateSession = (sid: string): Promise<boolean> => {
+    if (disposed || !sid || !config.timeline.enabled) return Promise.resolve(false)
+    const logsDir = resolveTimelineDir(config.timeline)
+    const cacheKey = `${logsDir}\0${sid}`
+    if (hydratedSessions.has(cacheKey)) return Promise.resolve(false)
+    const inflight = rehydrating.get(cacheKey)
+    if (inflight) return inflight
+
+    const task = (async () => {
+      const result = await readTimelineSessionMessages({ logsDir, sessionId: sid })
+      if (disposed) return false
+      hydratedSessions.add(cacheKey)
+      while (hydratedSessions.size > MAX_HYDRATED_SESSIONS) {
+        const oldest = hydratedSessions.values().next().value
+        if (oldest === undefined) break
+        hydratedSessions.delete(oldest)
+      }
+      for (const pt of result.firstPartTimes) {
+        firstPartTracker.handlePart(pt.messageId, "text", pt.startTime, pt.source)
+      }
+      const diskUsage = result.messages.filter((m) => hasMessageUsage([m]))
+      if (diskUsage.length === 0) return false
+      let merged = [...diskUsage]
+      // Live messages already observed in this process win on ID collision.
+      for (const msg of stickyStore.get(sid) ?? []) {
+        merged = mergeHistoryMessage(merged, msg)
+      }
+      writeStickyMessages(stickyStore, sid, merged)
+      return true
+    })().finally(() => {
+      if (rehydrating.get(cacheKey) === task) rehydrating.delete(cacheKey)
+    })
+    rehydrating.set(cacheKey, task)
+    return task
+  }
+
   return {
     stickyStore,
     firstPartTracker,
     instantSpeed,
     seedTtftFromParts,
     sampleStream,
+    rehydrateSession,
     setActiveSession: (rootId, childIds) => {
       if (rootId !== activeRootId) timeline.resetForRootChange()
       activeRootId = rootId
@@ -175,10 +226,13 @@ export function createPluginRuntime(api: TuiApi): PluginRuntime {
       return () => firstPartListeners.delete(cb)
     },
     dispose: () => {
+      disposed = true
       unsubMessage()
       unsubPart()
       unsubDelta()
       firstPartListeners.clear()
+      hydratedSessions.clear()
+      rehydrating.clear()
       firstPartTracker.dispose()
       toolTiming.dispose()
       itlTracker.reset()

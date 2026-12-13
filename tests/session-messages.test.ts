@@ -113,4 +113,21 @@ describe("resolveStickyHistory", () => {
     const serverMsg = { ...liveMsg, id: "msg_srv_2", tokens: { input: 50, output: 80, cache: { read: 450, write: 0 } } }
     expect(resolveStickyHistory([serverMsg], [liveMsg])).toEqual([serverMsg])
   })
+
+  test("preserves cached usage when server mixes tokenless replay rows with newer live turns", () => {
+    const liveTurn2 = {
+      ...liveMsg,
+      id: "msg_live_2",
+      time: { created: 10_000, completed: 12_000 },
+      tokens: { input: 50, output: 80, reasoning: 0, cache: { read: 450, write: 0 } },
+      cost: 0.1,
+    }
+    expect(resolveStickyHistory([tokenlessReplay, liveTurn2], [liveMsg])).toEqual([liveMsg, liveTurn2])
+
+    const liveTurn2Updated = { ...liveTurn2, cost: 0.12 }
+    expect(resolveStickyHistory([tokenlessReplay, liveTurn2Updated], [liveMsg, liveTurn2])).toEqual([
+      liveMsg,
+      liveTurn2Updated,
+    ])
+  })
 })

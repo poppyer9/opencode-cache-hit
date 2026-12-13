@@ -55,7 +55,7 @@ export function compareTimelineLogsForPurge(aPath: string, bPath: string): numbe
   return b.roll - a.roll
 }
 
-async function listTimelineLogFiles(logsDir: string): Promise<{ path: string; mtimeMs: number }[]> {
+export async function listTimelineLogFiles(logsDir: string): Promise<{ path: string; mtimeMs: number }[]> {
   let names: string[]
   try {
     names = await readdir(logsDir)

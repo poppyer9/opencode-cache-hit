@@ -11,7 +11,11 @@ import { computeHitBarWidth, visualWidth } from "./tui-panel/layout.ts"
 import { buildPanelPalette, type PanelPalette } from "./tui-panel/palette.ts"
 import type { PanelLayout } from "./tui-panel/use-panel-layout.ts"
 import type { AssistantMessage, ProviderInfo, SessionSnapshot, SubAgentSummary } from "./types.ts"
-import type { SessionMessageLoadStatus } from "./session-messages.ts"
+import {
+  hasMessageUsage,
+  isCompletedTokenlessReplay,
+  type SessionMessageLoadStatus,
+} from "./session-messages.ts"
 import {
   aggregateSessionFromMessages,
   cacheHitRatio,
@@ -73,9 +77,24 @@ export function useCacheHitMetrics(props: {
   // A DB-level session aggregate (session.get) should be >= any subset of its
   // messages; if loaded messages report more cacheRead or output than base
   // (e.g. an incomplete ACP session aggregate with input>0 but cacheRead=0,
-  // output=0), fall back to the message-aggregated totals.
-  const baseIsAuthoritative = (base: SessionSnapshot, msgTotals: SessionSnapshot) =>
+  // output=0), or if base is an input-only context stub with no usage-bearing
+  // messages yet, fall back to the message-aggregated totals.
+  const isInputOnlyContextStub = (base: SessionSnapshot, msgs: readonly AssistantMessage[]) =>
+    base.input > 0 &&
+    base.output === 0 &&
+    base.reasoning === 0 &&
+    base.cacheRead === 0 &&
+    base.cacheWrite === 0 &&
+    !hasMessageUsage(msgs) &&
+    (base.cost === 0 || msgs.some(isCompletedTokenlessReplay))
+
+  const baseIsAuthoritative = (
+    base: SessionSnapshot,
+    msgTotals: SessionSnapshot,
+    msgs: readonly AssistantMessage[],
+  ) =>
     mainSessionHasStats(base) &&
+    !isInputOnlyContextStub(base, msgs) &&
     msgTotals.cacheRead <= base.cacheRead &&
     msgTotals.output <= base.output
 
@@ -83,13 +102,13 @@ export function useCacheHitMetrics(props: {
   const blendedMain = createMemo(() => {
     const base = props.main()
     const totals = messageTotals()
-    return baseIsAuthoritative(base, totals) ? base : totals
+    return baseIsAuthoritative(base, totals, metricInput()) ? base : totals
   })
   const main = createMemo<SessionSnapshot>(() => {
     const base = props.main()
     const totals = messageTotals()
     const active = activeLineage()
-    if (baseIsAuthoritative(base, totals)) {
+    if (baseIsAuthoritative(base, totals, metricInput())) {
       // DB-level session aggregate (session.get) is complete regardless of the
       // message-source cap; keep the active lineage as the Model row identity.
       return {

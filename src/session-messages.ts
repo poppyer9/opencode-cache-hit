@@ -26,6 +26,16 @@ export function hasMessageUsage(messages: readonly AssistantMessage[]): boolean 
   return false
 }
 
+/** True when a completed interactive assistant row carries neither tokens nor cost (e.g. ACP history replay). */
+export function isCompletedTokenlessReplay(msg: AssistantMessage): boolean {
+  return (
+    msg.role === "assistant" &&
+    isInteractiveAssistantMessage(msg) &&
+    msg.time?.completed !== undefined &&
+    !hasMessageUsage([msg])
+  )
+}
+
 export function mergeHistoryMessage(
   messages: readonly AssistantMessage[],
   update: AssistantMessage,
@@ -48,8 +58,20 @@ export function resolveStickyHistory(
   loaded: readonly AssistantMessage[],
   cached: readonly AssistantMessage[] | undefined,
 ): AssistantMessage[] {
-  if (hasMessageUsage(loaded)) return [...loaded]
-  if (cached?.length && hasMessageUsage(cached)) return [...cached]
+  const hasCachedUsage = Boolean(cached?.length && hasMessageUsage(cached))
+  if (hasMessageUsage(loaded)) {
+    if (hasCachedUsage && loaded.some(isCompletedTokenlessReplay)) {
+      let merged = [...cached!]
+      for (const msg of loaded) {
+        if (!isCompletedTokenlessReplay(msg)) {
+          merged = mergeHistoryMessage(merged, msg)
+        }
+      }
+      return merged
+    }
+    return [...loaded]
+  }
+  if (hasCachedUsage) return [...cached!]
   return [...loaded]
 }
 

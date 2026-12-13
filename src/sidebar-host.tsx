@@ -5,6 +5,8 @@ import { createCostFormatter, createRateFormatter } from "./format-cost.ts"
 import { createPluginRuntime, type PluginRuntime } from "./plugin-runtime.ts"
 import type { AssistantMessage, SubAgentSummary, TuiApi } from "./types.ts"
 import {
+  hasMessageUsage,
+  isCompletedTokenlessReplay,
   loadSessionMessages,
   mergeHistoryMessage,
   resolveStickyHistory,
@@ -130,8 +132,15 @@ export function CacheHitSidebarHost(props: {
       client: props.api.client.session,
       sessionId: sid,
       fallback: mirror,
-    }).then((result) => {
+    }).then(async (result) => {
       if (generation !== historyLoadGeneration) return
+      const needsRehydrate =
+        !hasMessageUsage(result.messages) || result.messages.some(isCompletedTokenlessReplay)
+      if (needsRehydrate && untrack(runtimeConfig).timeline.enabled) {
+        const hydrated = await runtime.rehydrateSession(sid)
+        if (generation !== historyLoadGeneration) return
+        if (hydrated) bumpRefresh()
+      }
       let merged = resolveStickyHistory(result.messages, stickyStore.get(sid))
       for (const update of pendingHistoryUpdates.values()) {
         merged = mergeHistoryMessage(merged, update)
