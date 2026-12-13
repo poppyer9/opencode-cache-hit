@@ -209,3 +209,70 @@ export function shortModelName(modelId: string): string {
   if (!modelId) return ""
   return modelId.includes("/") ? (modelId.split("/").pop() ?? modelId) : modelId
 }
+
+/** True when at least one interactive assistant message carries non-zero token or cost usage. */
+export function hasMessageUsage(messages: readonly AssistantMessage[]): boolean {
+  for (const msg of messages) {
+    if (msg.role !== "assistant" || !isInteractiveAssistantMessage(msg)) continue
+    const t = msg.tokens
+    if (
+      (t?.input ?? 0) > 0 ||
+      (t?.output ?? 0) > 0 ||
+      (t?.reasoning ?? 0) > 0 ||
+      (t?.cache?.read ?? 0) > 0 ||
+      (t?.cache?.write ?? 0) > 0 ||
+      (msg.cost ?? 0) > 0
+    ) {
+      return true
+    }
+  }
+  return false
+}
+
+/** True when a completed interactive assistant row carries neither tokens nor cost (e.g. ACP history replay). */
+export function isCompletedTokenlessReplay(msg: AssistantMessage): boolean {
+  return (
+    msg.role === "assistant" &&
+    isInteractiveAssistantMessage(msg) &&
+    msg.time?.completed !== undefined &&
+    !hasMessageUsage([msg])
+  )
+}
+
+/**
+ * True when a session aggregate reports only `input` tokens (e.g. ACP context
+ * window occupancy) while no usage-bearing messages exist to corroborate it.
+ */
+export function isInputOnlyContextStub(
+  base: SessionSnapshot,
+  messages: readonly AssistantMessage[],
+): boolean {
+  return (
+    base.input > 0 &&
+    base.output === 0 &&
+    base.reasoning === 0 &&
+    base.cacheRead === 0 &&
+    base.cacheWrite === 0 &&
+    !hasMessageUsage(messages) &&
+    (base.cost === 0 || messages.some(isCompletedTokenlessReplay))
+  )
+}
+
+/**
+ * A DB-level session aggregate (`session.get`) should be >= any subset of its
+ * messages; if loaded messages report more `cacheRead` or `output` than `base`,
+ * or if `base` is an `input`-only context stub without usage-bearing messages,
+ * fall back to message-aggregated totals.
+ */
+export function baseIsAuthoritative(
+  base: SessionSnapshot,
+  msgTotals: SessionSnapshot,
+  messages: readonly AssistantMessage[],
+): boolean {
+  return (
+    mainSessionHasStats(base) &&
+    !isInputOnlyContextStub(base, messages) &&
+    msgTotals.cacheRead <= base.cacheRead &&
+    msgTotals.output <= base.output
+  )
+}

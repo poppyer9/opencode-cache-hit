@@ -146,6 +146,31 @@ const ctx: V2Context = {
   },
 }
 
+async function mountSidebar(initialSessionId: string) {
+  mod.default.setup(ctx)
+  if (!slotRender) throw new Error("plugin did not register sidebar.content")
+  const [sessionID, setSessionID] = createSignal(initialSessionId)
+  const [mounted, setMounted] = createSignal(true)
+  const view = (await testRender(
+    () =>
+      (mounted()
+        ? createComponent(slotRender as SlotRender, mergeProps(() => ({ sessionID: sessionID() })))
+        : null) as never,
+    { width: 40, height: 30 },
+  )) as unknown as {
+    renderOnce: () => Promise<unknown>
+    captureCharFrame: () => string
+  }
+  const settle = async () => {
+    for (let i = 0; i < 4; i++) {
+      await new Promise((r) => setTimeout(r, 15))
+      await view.renderOnce()
+    }
+    return view.captureCharFrame()
+  }
+  return { setSessionID, setMounted, settle }
+}
+
 if (isRestart) {
   // Fresh process cold-start restart against timeline JSONL already on disk in HOME.
   const repC: V2Message = {
@@ -187,24 +212,8 @@ if (isRestart) {
     },
   ])
 
-  mod.default.setup(ctx)
-  if (!slotRender) throw new Error("plugin did not register sidebar.content")
-  const [sid, setSid] = createSignal("ses_c")
   setStoreMessages({ ses_c: [repC] })
-  const view = (await testRender(
-    () => createComponent(slotRender as SlotRender, mergeProps(() => ({ sessionID: sid() }))),
-    { width: 40, height: 30 },
-  )) as unknown as {
-    renderOnce: () => Promise<unknown>
-    captureCharFrame: () => string
-  }
-  const waitSettle = async () => {
-    for (let i = 0; i < 4; i++) {
-      await new Promise((r) => setTimeout(r, 15))
-      await view.renderOnce()
-    }
-    return view.captureCharFrame()
-  }
+  const { setSessionID: setSid, settle: waitSettle } = await mountSidebar("ses_c")
 
   const frameRestartC1 = await waitSettle()
 
@@ -257,30 +266,7 @@ if (isRestart) {
   process.exit(0)
 }
 
-mod.default.setup(ctx)
-if (!slotRender) throw new Error("plugin did not register sidebar.content")
-
-const [sessionID, setSessionID] = createSignal("ses_a")
-const [mounted, setMounted] = createSignal(true)
-
-const setup = (await testRender(
-  () =>
-    (mounted()
-      ? createComponent(slotRender as SlotRender, mergeProps(() => ({ sessionID: sessionID() })))
-      : null) as never,
-  { width: 40, height: 30 },
-)) as unknown as {
-  renderOnce: () => Promise<unknown>
-  captureCharFrame: () => string
-}
-
-const settle = async () => {
-  for (let i = 0; i < 4; i++) {
-    await new Promise((r) => setTimeout(r, 15))
-    await setup.renderOnce()
-  }
-  return setup.captureCharFrame()
-}
+const { setSessionID, setMounted, settle } = await mountSidebar("ses_a")
 
 // Record a live TTFT part on ses_a (1.2s after msgA.time.created)
 emitV2({

@@ -1,40 +1,13 @@
 import type { AssistantMessage, TuiApi } from "./types.ts"
-import { isInteractiveAssistantMessage } from "./stats.ts"
+import { hasMessageUsage, isCompletedTokenlessReplay } from "./stats.ts"
+
+export { hasMessageUsage, isCompletedTokenlessReplay }
 
 /** Requested history size; the API has no total-count field, so keep it well above the TUI mirror cap. */
 export const SESSION_MESSAGE_LIMIT = 10_000
 
 /** TUI state mirror caps at 100 most recent messages; at that size the history may be incomplete. */
 export const TUI_MIRROR_LIMIT = 100
-
-/** True when at least one interactive assistant message carries non-zero token or cost usage. */
-export function hasMessageUsage(messages: readonly AssistantMessage[]): boolean {
-  for (const msg of messages) {
-    if (msg.role !== "assistant" || !isInteractiveAssistantMessage(msg)) continue
-    const t = msg.tokens
-    if (
-      (t?.input ?? 0) > 0 ||
-      (t?.output ?? 0) > 0 ||
-      (t?.reasoning ?? 0) > 0 ||
-      (t?.cache?.read ?? 0) > 0 ||
-      (t?.cache?.write ?? 0) > 0 ||
-      (msg.cost ?? 0) > 0
-    ) {
-      return true
-    }
-  }
-  return false
-}
-
-/** True when a completed interactive assistant row carries neither tokens nor cost (e.g. ACP history replay). */
-export function isCompletedTokenlessReplay(msg: AssistantMessage): boolean {
-  return (
-    msg.role === "assistant" &&
-    isInteractiveAssistantMessage(msg) &&
-    msg.time?.completed !== undefined &&
-    !hasMessageUsage([msg])
-  )
-}
 
 export function mergeHistoryMessage(
   messages: readonly AssistantMessage[],
@@ -49,10 +22,28 @@ export function mergeHistoryMessage(
   return next
 }
 
+function hasUnmatchedCachedUsage(
+  loaded: readonly AssistantMessage[],
+  cached: readonly AssistantMessage[],
+): boolean {
+  const loadedIds = new Set<string>()
+  for (const msg of loaded) {
+    const id = msg.id ?? msg.messageID
+    if (id) loadedIds.add(id)
+  }
+  for (const msg of cached) {
+    if (!hasMessageUsage([msg])) continue
+    const id = msg.id ?? msg.messageID
+    if (!id || !loadedIds.has(id)) return true
+  }
+  return false
+}
+
 /**
  * Prefer freshly loaded server messages whenever they carry real usage; if the
  * server returns empty or tokenless replay rows (e.g. ACP history replay),
- * keep the sticky live messages already observed in this process.
+ * keep the sticky/rehydrated usage messages, and merge both when a server list
+ * mixes tokenless replay rows with newer live turns.
  */
 export function resolveStickyHistory(
   loaded: readonly AssistantMessage[],
@@ -60,7 +51,11 @@ export function resolveStickyHistory(
 ): AssistantMessage[] {
   const hasCachedUsage = Boolean(cached?.length && hasMessageUsage(cached))
   if (hasMessageUsage(loaded)) {
-    if (hasCachedUsage && loaded.some(isCompletedTokenlessReplay)) {
+    if (
+      hasCachedUsage &&
+      loaded.some(isCompletedTokenlessReplay) &&
+      hasUnmatchedCachedUsage(loaded, cached!)
+    ) {
       let merged = [...cached!]
       for (const msg of loaded) {
         if (!isCompletedTokenlessReplay(msg)) {

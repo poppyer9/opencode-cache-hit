@@ -11,12 +11,12 @@ import { createToolTimingTracker } from "./tool-timing.ts"
 import type { AssistantMessage, TuiApi } from "./types.ts"
 
 const MAX_STICKY_SESSIONS = 100
-const MAX_HYDRATED_SESSIONS = 500
 
 function writeStickyMessages(
   store: Map<string, AssistantMessage[]>,
   sid: string,
   messages: AssistantMessage[],
+  onEvict?: (evictedSid: string) => void,
 ) {
   store.delete(sid)
   store.set(sid, messages)
@@ -24,13 +24,19 @@ function writeStickyMessages(
     const oldest = store.keys().next().value
     if (oldest === undefined) break
     store.delete(oldest)
+    onEvict?.(oldest)
   }
 }
 
-function recordStickyMessage(store: Map<string, AssistantMessage[]>, sid: string, msg: AssistantMessage) {
+function recordStickyMessage(
+  store: Map<string, AssistantMessage[]>,
+  sid: string,
+  msg: AssistantMessage,
+  onEvict?: (evictedSid: string) => void,
+) {
   if (!sid || msg.role !== "assistant" || !hasMessageUsage([msg])) return
   const existing = store.get(sid) ?? []
-  writeStickyMessages(store, sid, mergeHistoryMessage(existing, msg))
+  writeStickyMessages(store, sid, mergeHistoryMessage(existing, msg), onEvict)
 }
 
 export type PluginRuntime = {
@@ -60,8 +66,8 @@ export function createPluginRuntime(api: TuiApi): PluginRuntime {
   let disposed = false
   const firstPartListeners = new Set<() => void>()
   const stickyStore = new Map<string, AssistantMessage[]>()
-  const hydratedSessions = new Set<string>()
-  const rehydrating = new Map<string, Promise<boolean>>()
+  const hydratedDirsBySession = new Map<string, Set<string>>()
+  const rehydrating = new Map<string, Map<string, Promise<boolean>>>()
 
   const firstPartTracker = createFirstPartTimeTracker()
   const toolTiming = createToolTimingTracker({
@@ -138,7 +144,7 @@ export function createPluginRuntime(api: TuiApi): PluginRuntime {
     }
     if (!sid) return
     if (msg.role === "assistant") {
-      recordStickyMessage(stickyStore, sid, msg)
+      recordStickyMessage(stickyStore, sid, msg, (evicted) => hydratedDirsBySession.delete(evicted))
     }
     timeline.handleMessage(sid, msg)
   })
@@ -170,23 +176,30 @@ export function createPluginRuntime(api: TuiApi): PluginRuntime {
     itlTracker.trackChunk(event.messageID)
   })
 
+  const markHydrated = (sid: string, logsDir: string) => {
+    const dirs = hydratedDirsBySession.get(sid) ?? new Set<string>()
+    dirs.add(logsDir)
+    hydratedDirsBySession.delete(sid)
+    hydratedDirsBySession.set(sid, dirs)
+    while (hydratedDirsBySession.size > MAX_STICKY_SESSIONS) {
+      const oldest = hydratedDirsBySession.keys().next().value
+      if (oldest === undefined) break
+      hydratedDirsBySession.delete(oldest)
+    }
+  }
+
   const rehydrateSession = (sid: string): Promise<boolean> => {
     if (disposed || !sid || !config.timeline.enabled) return Promise.resolve(false)
     const logsDir = resolveTimelineDir(config.timeline)
-    const cacheKey = `${logsDir}\0${sid}`
-    if (hydratedSessions.has(cacheKey)) return Promise.resolve(false)
-    const inflight = rehydrating.get(cacheKey)
+    if (hydratedDirsBySession.get(sid)?.has(logsDir)) return Promise.resolve(false)
+    const dirInflight = rehydrating.get(logsDir)
+    const inflight = dirInflight?.get(sid)
     if (inflight) return inflight
 
     const task = (async () => {
       const result = await readTimelineSessionMessages({ logsDir, sessionId: sid })
       if (disposed) return false
-      hydratedSessions.add(cacheKey)
-      while (hydratedSessions.size > MAX_HYDRATED_SESSIONS) {
-        const oldest = hydratedSessions.values().next().value
-        if (oldest === undefined) break
-        hydratedSessions.delete(oldest)
-      }
+      markHydrated(sid, logsDir)
       for (const pt of result.firstPartTimes) {
         firstPartTracker.handlePart(pt.messageId, "text", pt.startTime, pt.source)
       }
@@ -197,12 +210,18 @@ export function createPluginRuntime(api: TuiApi): PluginRuntime {
       for (const msg of stickyStore.get(sid) ?? []) {
         merged = mergeHistoryMessage(merged, msg)
       }
-      writeStickyMessages(stickyStore, sid, merged)
+      writeStickyMessages(stickyStore, sid, merged, (evicted) => hydratedDirsBySession.delete(evicted))
       return true
     })().finally(() => {
-      if (rehydrating.get(cacheKey) === task) rehydrating.delete(cacheKey)
+      const bucket = rehydrating.get(logsDir)
+      if (bucket?.get(sid) === task) {
+        bucket.delete(sid)
+        if (bucket.size === 0) rehydrating.delete(logsDir)
+      }
     })
-    rehydrating.set(cacheKey, task)
+    const bucket = dirInflight ?? new Map<string, Promise<boolean>>()
+    bucket.set(sid, task)
+    rehydrating.set(logsDir, bucket)
     return task
   }
 
@@ -231,7 +250,7 @@ export function createPluginRuntime(api: TuiApi): PluginRuntime {
       unsubPart()
       unsubDelta()
       firstPartListeners.clear()
-      hydratedSessions.clear()
+      hydratedDirsBySession.clear()
       rehydrating.clear()
       firstPartTracker.dispose()
       toolTiming.dispose()

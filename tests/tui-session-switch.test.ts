@@ -150,7 +150,8 @@ describe("V2 sidebar session switching", () => {
     expect(restart.frameRestartC2).toContain("500 tok")
     expect(restart.frameRestartC2).toContain("300 tok")
 
-    // Uncached ACP session with tokenless replay and 261.3K input stub never displays 261.3K Miss.
+    // Uncached ACP session with tokenless replay and 261.3K input stub shows waiting state, never 261.3K Miss.
+    expect(restart.frameNoCache).toContain("Waiting for cache data...")
     expect(restart.frameNoCache).not.toContain("261.3K")
   }, 30_000)
 })

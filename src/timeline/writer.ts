@@ -87,19 +87,26 @@ export async function purgeTimelineLogsOlderThan(
   }
 }
 
+export async function listTimelineLogFilesChronological(
+  logsDir: string,
+): Promise<{ path: string; mtimeMs: number }[]> {
+  const entries = await listTimelineLogFiles(logsDir)
+  entries.sort((a, b) => {
+    const byLog = compareTimelineLogsForPurge(a.path, b.path)
+    if (byLog !== 0) return byLog
+    return a.mtimeMs - b.mtimeMs
+  })
+  return entries
+}
+
 /** Keep at most `maxLogFiles` timeline files; delete earliest logs (date, then backup roll). */
 export async function purgeTimelineLogsOverCount(
   logsDir: string,
   maxLogFiles: number,
 ): Promise<void> {
   if (maxLogFiles <= 0) return
-  const entries = await listTimelineLogFiles(logsDir)
+  const entries = await listTimelineLogFilesChronological(logsDir)
   if (entries.length <= maxLogFiles) return
-  entries.sort((a, b) => {
-    const byLog = compareTimelineLogsForPurge(a.path, b.path)
-    if (byLog !== 0) return byLog
-    return a.mtimeMs - b.mtimeMs
-  })
   const remove = entries.length - maxLogFiles
   for (let i = 0; i < remove; i++) {
     await unlink(entries[i].path).catch(() => {})

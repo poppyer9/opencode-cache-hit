@@ -103,7 +103,7 @@ describe("createPluginRuntime.rehydrateSession", () => {
       timeline: { ...DEFAULT_PLUGIN_CONFIG.timeline, enabled: true, dir },
     })
 
-    // Simulate a live turn already observed in this process before rehydration runs.
+    // Simulate an in-flight live turn in stickyStore (incomplete so timeline.handleMessage does not flush it to disk).
     const liveMsg: AssistantMessage = {
       id: "msg_live_2",
       messageID: "msg_live_2",
@@ -112,7 +112,7 @@ describe("createPluginRuntime.rehydrateSession", () => {
       modelID: "gemini-4-neon",
       providerID: "acp",
       cost: 0.5,
-      time: { created: Date.parse("2026-12-12T10:01:00.000-08:00"), completed: Date.parse("2026-12-12T10:01:04.000-08:00") },
+      time: { created: Date.parse("2026-12-12T10:01:00.000-08:00") },
       tokens: { input: 50, output: 100, reasoning: 0, cache: { read: 950, write: 0 } },
     }
     api.emit({ type: "message", info: liveMsg })
@@ -132,6 +132,22 @@ describe("createPluginRuntime.rehydrateSession", () => {
     )
     expect(await runtime.rehydrateSession("ses_1")).toBe(false)
     expect(runtime.stickyStore.get("ses_1")?.map((m) => m.id)).toEqual(["msg_disk_1", "msg_live_2"])
+
+    // Visiting >100 other sessions evicts ses_1 from stickyStore and must also allow rehydration on return.
+    for (let i = 0; i < 105; i++) {
+      api.emit({
+        type: "message",
+        info: {
+          ...liveMsg,
+          id: `msg_evict_${i}`,
+          messageID: `msg_evict_${i}`,
+          sessionID: `ses_other_${i}`,
+        },
+      })
+    }
+    expect(runtime.stickyStore.get("ses_1")).toBeUndefined()
+    expect(await runtime.rehydrateSession("ses_1")).toBe(true)
+    expect(runtime.stickyStore.get("ses_1")?.map((m) => m.id)).toEqual(["msg_disk_1", "msg_disk_late"])
 
     runtime.dispose()
   })

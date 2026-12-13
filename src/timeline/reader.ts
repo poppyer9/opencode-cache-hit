@@ -3,7 +3,7 @@ import { compareAssistantMessages } from "../stats.ts"
 import type { AssistantMessage } from "../types.ts"
 import { pushDedupedRecord } from "./dedupe.ts"
 import type { LlmCallRecord } from "./types.ts"
-import { compareTimelineLogsForPurge, listTimelineLogFiles } from "./writer.ts"
+import { listTimelineLogFilesChronological } from "./writer.ts"
 
 export type TimelineFirstPartEntry = {
   messageId: string
@@ -80,15 +80,9 @@ export async function readTimelineSessionMessages(opts: {
   const { logsDir, sessionId } = opts
   if (!logsDir || !sessionId) return { messages: [], firstPartTimes: [] }
 
-  const files = await listTimelineLogFiles(logsDir)
-  if (files.length === 0) return { messages: [], firstPartTimes: [] }
-
   // Read oldest day / highest rotation first so newest records overwrite stale ones cleanly.
-  files.sort((a, b) => {
-    const byLog = compareTimelineLogsForPurge(a.path, b.path)
-    if (byLog !== 0) return byLog
-    return a.mtimeMs - b.mtimeMs
-  })
+  const files = await listTimelineLogFilesChronological(logsDir)
+  if (files.length === 0) return { messages: [], firstPartTimes: [] }
 
   const quotedSessionId = JSON.stringify(sessionId)
   const records: LlmCallRecord[] = []

@@ -171,6 +171,7 @@ describe("useCacheHitMetrics", () => {
       })
       expect(mReplay.main().input).toBe(0)
       expect(mReplay.mainHasStats()).toBe(false)
+      expect(mReplay.hasData()).toBe(false)
       expect(mReplay.sessionPct()).toBe("-")
       dispose()
     })

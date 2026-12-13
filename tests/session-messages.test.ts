@@ -130,4 +130,15 @@ describe("resolveStickyHistory", () => {
       liveTurn2Updated,
     ])
   })
+
+  test("keeps exact server list when a normal session has a zero-token turn and no unmatched cached usage", () => {
+    const abortedTurn = {
+      id: "msg_abort_1",
+      role: "assistant",
+      modelID: "gemini-4-neon",
+      providerID: "acp",
+      time: { created: 500, completed: 500 },
+    }
+    expect(resolveStickyHistory([abortedTurn, liveMsg], [liveMsg])).toEqual([abortedTurn, liveMsg])
+  })
 })

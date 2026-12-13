@@ -11,16 +11,14 @@ import { computeHitBarWidth, visualWidth } from "./tui-panel/layout.ts"
 import { buildPanelPalette, type PanelPalette } from "./tui-panel/palette.ts"
 import type { PanelLayout } from "./tui-panel/use-panel-layout.ts"
 import type { AssistantMessage, ProviderInfo, SessionSnapshot, SubAgentSummary } from "./types.ts"
-import {
-  hasMessageUsage,
-  isCompletedTokenlessReplay,
-  type SessionMessageLoadStatus,
-} from "./session-messages.ts"
+import type { SessionMessageLoadStatus } from "./session-messages.ts"
 import {
   aggregateSessionFromMessages,
+  baseIsAuthoritative,
   cacheHitRatio,
   computePerCallHitTrend,
   emptySessionSnapshot,
+  hasMessageUsage,
   isInteractiveAssistantMessage,
   mainSessionHasStats,
   shortModelName,
@@ -74,30 +72,6 @@ export function useCacheHitMetrics(props: {
   const activeKey = createMemo(() => activeLineageKey(metricInput()))
   const activeLineage = createMemo(() => lineages().find((lineage) => lineage.key === activeKey()))
   const messageTotals = createMemo(() => aggregateSessionFromMessages(metricInput()))
-  // A DB-level session aggregate (session.get) should be >= any subset of its
-  // messages; if loaded messages report more cacheRead or output than base
-  // (e.g. an incomplete ACP session aggregate with input>0 but cacheRead=0,
-  // output=0), or if base is an input-only context stub with no usage-bearing
-  // messages yet, fall back to the message-aggregated totals.
-  const isInputOnlyContextStub = (base: SessionSnapshot, msgs: readonly AssistantMessage[]) =>
-    base.input > 0 &&
-    base.output === 0 &&
-    base.reasoning === 0 &&
-    base.cacheRead === 0 &&
-    base.cacheWrite === 0 &&
-    !hasMessageUsage(msgs) &&
-    (base.cost === 0 || msgs.some(isCompletedTokenlessReplay))
-
-  const baseIsAuthoritative = (
-    base: SessionSnapshot,
-    msgTotals: SessionSnapshot,
-    msgs: readonly AssistantMessage[],
-  ) =>
-    mainSessionHasStats(base) &&
-    !isInputOnlyContextStub(base, msgs) &&
-    msgTotals.cacheRead <= base.cacheRead &&
-    msgTotals.output <= base.output
-
   // DB-level session aggregate (session.get) when available; fall back to the loaded messages.
   const blendedMain = createMemo(() => {
     const base = props.main()
@@ -192,7 +166,9 @@ export function useCacheHitMetrics(props: {
   // Session aggregates are authoritative and may be available before the separate
   // history request completes or when that request fails. Do not hide valid cache
   // metrics merely because per-turn history is unavailable.
-  const hasData = createMemo(() => mainSessionHasStats(main()) || lineages().length > 0 || subs().length > 0)
+  const hasData = createMemo(
+    () => mainSessionHasStats(main()) || hasMessageUsage(metricInput()) || subs().length > 0,
+  )
   // No interactive messages in the main session: show an empty Hit row, not "0.0% warming".
   const noMainData = createMemo(() => lineages().length === 0)
 
