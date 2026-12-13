@@ -280,7 +280,7 @@ New filename after midnight; previous days remain until cleanup runs.
 
 - `message` event carries the full `Message` object. The collector subscribes directly — no polling, with per-process content-aware deduplication of identical completed `messageKey` snapshots via a bounded FIFO map (updated completed snapshots, `flushIncomplete: true` flushes, and concurrent-writer duplicates are collapsed on read; see § Write pipeline).
 - Switching main session: `resetForRootChange()` clears collector memory; `toolTiming` resets in `sidebar-host`, while `firstPartTime` is retained across session switches for the plugin's lifetime (global 500-entry FIFO cap across all visited sessions — once evicted, `generationDurationMs` falls back to `completed - created` and sidebar TTFT renders `—`); events for the new session arrive naturally. **`timeline` config** (including `enabled`, `toolSummary`, `dir`) is re-read from `cache-hit.json` on main session switch — same as `display` / `cacheTTL` / `dynamicPricing` / `cost`; edits mid-session without switching sessions require a plugin reload.
-- Restarts are safe: messages before startup were already written to JSONL in the previous session. No replay, no scan.
+- Restarts are safe: messages before startup were already written to JSONL in the previous session. When `timeline.enabled` is `true` and a loaded session's server history lacks usage (e.g. tokenless ACP replay, or mixed tokenless replay + live turns), `sidebar-host` lazily scans `timeline-*.jsonl*` via `timeline/reader.ts` once per session/dir to rehydrate `stickyStore` and TTFT; otherwise no scan runs.
 
 ## Runtime wiring
 
@@ -355,6 +355,7 @@ The **Model Mix** panel below it ranks models by share of total tokens (input + 
 | `token-speed.ts` | Pure speed/TPOT calculations (`computeTokenSpeed`, `computeAvgTokenSpeed`, `computeTokenTpotMs`, `computeAvgTokenTpotMs`) |
 | `streaming-state.ts` | Streaming phase + **Now** window (`measureStreamingNow`) |
 | `stats.ts` | shared per-message hit % |
+| `timeline/reader.ts` | lazy cold-start session + TTFT rehydration from JSONL |
 | `sidebar-host.tsx` | `createFirstPartTimeTracker`, `createTimelineCollector` |
 | `plugin.tsx` | reads config |
 
@@ -366,6 +367,7 @@ The **Model Mix** panel below it ranks models by share of total tokens (input + 
 | first-part tracker | `tests/first-part-time.test.ts` |
 | ITL tracker | `tests/itl-tracker.test.ts` |
 | writer / rotation / purge | `tests/timeline-writer.test.ts`, `timeline-rotation.test.ts` |
+| reader | `tests/timeline-reader.test.ts` |
 | collector | `tests/timeline-collector.test.ts` |
 
 ## Risks

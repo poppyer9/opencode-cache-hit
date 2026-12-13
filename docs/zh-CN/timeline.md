@@ -294,7 +294,7 @@ export type LlmCallRecord = {
 
 - `message` 事件携带完整 `Message` 对象。collector 直接订阅事件——无轮询，单进程内通过有界 FIFO Map 对内容完全相同的已完成 `messageKey` 快照去重（更新后的完成快照、`flushIncomplete: true` 流式写入或多进程并发的重复 `messageKey` 行在读取端折叠，见 § 写入流程）。
 - 切换主 session：`resetForRootChange()` 清空 collector 内存；`sidebar-host` 重置 `toolTiming`，而 `firstPartTime` 在插件生命周期内跨 session 保留（全局 500 条 FIFO 上限覆盖所有访问过的 session；条目被淘汰后 `generationDurationMs` 回退为 `completed - created`，侧边栏 TTFT 显示 `—`）；新 session 的事件自然到达。**`timeline` 配置**（含 `enabled`、`toolSummary`、`dir`）在切换主 session 时从 `cache-hit.json` 重读，与 `display` / `cacheTTL` / `dynamicPricing` / `cost` 相同；同 session 内改配置且不切换 session 时需重载插件才生效。
-- 重启安全：启动前的消息已在上次 session 中写入 JSONL。无需回放，无需扫描。
+- 重启安全：启动前的消息已在上次 session 中写入 JSONL。当 `timeline.enabled` 为 `true` 且会话加载返回的历史缺少用量（例如无 token 的 ACP 历史回放，或历史回放与新轮次混合）时，`sidebar-host` 会通过 `timeline/reader.ts` 对该 session 惰性扫描一次 `timeline-*.jsonl*` 以恢复 `stickyStore` 与 TTFT；其余正常会话不扫描。
 
 ## 运行时接入
 
@@ -379,6 +379,7 @@ bun scripts/timeline-dashboard.ts --serve
 | `token-speed.ts` | 纯速度/TPOT 计算（`computeTokenSpeed`、`computeAvgTokenSpeed`、`computeTokenTpotMs`、`computeAvgTokenTpotMs`） |
 | `streaming-state.ts` | 流式 phase 与 **实时** 窗口（`measureStreamingNow`） |
 | `stats.ts` | 抽出共享 `perMessageHitPercent(msg)`，供 `computePerCallHitTrend` 与 `assistantMessageToRecord` 共用 |
+| `timeline/reader.ts` | 惰性从 JSONL 恢复冷启动会话用量与 TTFT |
 | `sidebar-host.tsx` | `createFirstPartTimeTracker`（始终）；`createTimelineCollector`（enabled 时落盘） |
 | `plugin.tsx` | 无改动或仅读 config |
 
@@ -390,6 +391,7 @@ bun scripts/timeline-dashboard.ts --serve
 | first-part tracker | `tests/first-part-time.test.ts` |
 | ITL tracker | `tests/itl-tracker.test.ts` |
 | 合成 `messageKey`、完成才 flush | `tests/timeline-writer.test.ts`（临时目录） |
+| reader 回读与 TTFT 恢复 | `tests/timeline-reader.test.ts` |
 | collector 注入 tracker | `tests/timeline-collector.test.ts` |
 
 ## 风险与约束
