@@ -50,7 +50,6 @@ export function CacheHitSidebarHost(props: {
   const [refreshTick, setRefreshTick] = createSignal(0)
   const [childIds, setChildIds] = createSignal<string[]>([])
   const [childEntries, setChildEntries] = createSignal<SessionListEntry[]>([])
-  const [historyMessages, setHistoryMessages] = createSignal<AssistantMessage[]>([])
   const [historyStatus, setHistoryStatus] = createSignal<SessionMessageLoadStatus>("complete")
   let historyLoadGeneration = 0
 
@@ -106,6 +105,13 @@ export function CacheHitSidebarHost(props: {
     if (!sid) return [] as AssistantMessage[]
     return props.api.state.session.messages(sid) ?? []
   })
+
+  const [historyMessages, setHistoryMessages] = createSignal<AssistantMessage[]>(
+    runtime.previewSessionHistory(
+      untrack(() => props.sessionId),
+      untrack(mainMessages),
+    ),
+  )
 
   const loadHistory = (sid: string) => {
     const generation = ++historyLoadGeneration

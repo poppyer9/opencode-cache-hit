@@ -263,10 +263,7 @@ export function useCacheHitMetrics(props: {
     return undefined
   }
 
-  const lastTtft = createMemo(() => {
-    const firstPartTime = props.firstPartTime()
-    return findLastTtft(props.messages(), firstPartTime) ?? findLastTtft(metricInput(), firstPartTime)
-  })
+  const lastTtft = createMemo(() => findLastTtft(metricInput(), props.firstPartTime()))
 
   const lastTtftLabel = createMemo(() => {
     const ttft = lastTtft()

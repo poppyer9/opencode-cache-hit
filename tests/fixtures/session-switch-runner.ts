@@ -1,6 +1,36 @@
+import { existsSync, readdirSync, readFileSync } from "node:fs"
+import { join } from "node:path"
 import { createSignal } from "solid-js"
 import type { V2Message } from "../../src/v2/types.ts"
 import { createV2Harness, mountSidebar, runHarness, settleFrames, waitForFrame } from "./v2-sidebar-harness.ts"
+
+function timelineDirFromConfig(): string | undefined {
+  const home = process.env.HOME
+  if (!home) return undefined
+  const defaultDir = join(home, ".local", "share", "opencode", "logs", "cache-hit")
+  const cfgPath = join(home, ".config", "opencode", "cache-hit.json")
+  if (!existsSync(cfgPath)) return defaultDir
+  try {
+    const parsed = JSON.parse(readFileSync(cfgPath, "utf8")) as { timeline?: { dir?: string } }
+    const raw = (parsed.timeline?.dir ?? "").trim()
+    if (!raw) return defaultDir
+    return raw.startsWith("~/") ? join(home, raw.slice(2)) : raw
+  } catch {
+    return defaultDir
+  }
+}
+
+const timelineDir = timelineDirFromConfig()
+function timelineContainsSession(sessionId: string): boolean {
+  if (!timelineDir || !existsSync(timelineDir)) return false
+  for (const file of readdirSync(timelineDir)) {
+    if (!file.endsWith(".jsonl")) continue
+    if (readFileSync(join(timelineDir, file), "utf8").includes(`"sessionId":${JSON.stringify(sessionId)}`)) {
+      return true
+    }
+  }
+  return false
+}
 
 /**
  * Drives the REAL compiled V2 TUI entry (`setup(ctx)`) the way OpenCode 2's
@@ -174,7 +204,7 @@ emitV2({
     tokens: { input: 150, output: 250, reasoning: 0, cache: { read: 850, write: 0 } },
   },
 })
-await settleFrames(view)
+await waitForFrame(view, () => timelineContainsSession("ses_bg_other"))
 
 // Scenario 4 (Background turn while sidebar is unmounted, e.g. Home screen):
 sessions.set("ses_bg_home", { id: "ses_bg_home" })
@@ -207,7 +237,7 @@ emitV2({
     tokens: { input: 120, output: 180, reasoning: 0, cache: { read: 480, write: 0 } },
   },
 })
-await settleFrames(view)
+await waitForFrame(view, () => timelineContainsSession("ses_bg_home"))
 
 // Remount sidebar on ses_bg_home with tokenless replay to verify sticky usage too
 dbMessages.set("ses_bg_home", [
