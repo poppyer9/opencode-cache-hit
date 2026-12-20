@@ -432,4 +432,68 @@ describe("useCacheHitMetrics", () => {
       dispose()
     })
   })
+
+  test("lastTtft reads only metricMessages so TTFT never diverges from speed metrics", () => {
+    const mirror: AssistantMessage[] = [
+      {
+        id: "m_mirror",
+        role: "assistant",
+        modelID: "alpha",
+        providerID: "prov",
+        time: { created: 1_000, completed: 5_000 },
+        tokens: { input: 100, output: 100, reasoning: 0, cache: { read: 900, write: 0 } },
+      },
+    ]
+    const history: AssistantMessage[] = [
+      {
+        id: "m_history",
+        role: "assistant",
+        modelID: "alpha",
+        providerID: "prov",
+        time: { created: 10_000, completed: 14_000 },
+        tokens: { input: 100, output: 200, reasoning: 0, cache: { read: 900, write: 0 } },
+      },
+    ]
+    const firstPart = new Map<string, number>([
+      ["m_mirror", 1_500],
+      ["m_history", 12_000],
+    ])
+
+    createRoot((dispose) => {
+      const m = useCacheHitMetrics({
+        theme: () => ({}),
+        display: { ...DEFAULT_DISPLAY, speedUnit: "tps" },
+        messages: () => mirror,
+        metricMessages: () => history,
+        main: () => emptySessionSnapshot(),
+        subAgents: () => [],
+        providers: () => [],
+        dynamicPricing: DEFAULT_PLUGIN_CONFIG.dynamicPricing,
+        layout: createPanelLayout({ border: () => true }),
+        firstPartTime: () => firstPart,
+      })
+      // Speed and TTFT must both come from m_history (TTFT = 2000ms, genTime = 2000ms -> 100 tok/s)
+      expect(m.lastTtft()).toBe(2_000)
+      expect(m.lastSpeed()).toBeCloseTo(100, 3)
+      expect(m.avgSpeed()).toBeCloseTo(100, 3)
+
+      const mEmpty = useCacheHitMetrics({
+        theme: () => ({}),
+        display: { ...DEFAULT_DISPLAY, speedUnit: "tps" },
+        messages: () => mirror,
+        metricMessages: () => [],
+        main: () => emptySessionSnapshot(),
+        subAgents: () => [],
+        providers: () => [],
+        dynamicPricing: DEFAULT_PLUGIN_CONFIG.dynamicPricing,
+        layout: createPanelLayout({ border: () => true }),
+        firstPartTime: () => firstPart,
+      })
+      expect(mEmpty.lastTtft()).toBeUndefined()
+      expect(mEmpty.lastTtftLabel()).toBe("—")
+      expect(mEmpty.lastSpeed()).toBeUndefined()
+      expect(mEmpty.avgSpeed()).toBeUndefined()
+      dispose()
+    })
+  })
 })

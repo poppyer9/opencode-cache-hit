@@ -1,4 +1,5 @@
-import { isAbsolute, resolve } from "node:path"
+import { existsSync, readdirSync, readFileSync } from "node:fs"
+import { isAbsolute, join, resolve } from "node:path"
 import { createComponent, createComputed, createRoot, createSignal, mergeProps, type Component } from "solid-js"
 import { testRender } from "@opentui/solid"
 import type { V2Context, V2Event, V2Message, V2Session } from "../../src/v2/types.ts"
@@ -100,6 +101,67 @@ const emitV2 = (event: V2Event) => {
 type SlotRender = Component<{ sessionID: string }>
 let slotRender: SlotRender | undefined
 
+const pendingOps = new Set<Promise<unknown>>()
+const track = <T>(promise: Promise<T>): Promise<T> => {
+  pendingOps.add(promise)
+  const done = () => {
+    pendingOps.delete(promise)
+  }
+  promise.then(done, done)
+  return promise
+}
+
+const flushTurn = () => new Promise<void>((resolve) => setImmediate(resolve))
+const SETTLE_TIMEOUT_MS = 2_000
+
+function timelineDirFromConfig(): string | undefined {
+  const home = process.env.HOME
+  if (!home) return undefined
+  const defaultDir = join(home, ".local", "share", "opencode", "logs", "cache-hit")
+  const cfgPath = join(home, ".config", "opencode", "cache-hit.json")
+  if (!existsSync(cfgPath)) return defaultDir
+  try {
+    const parsed = JSON.parse(readFileSync(cfgPath, "utf8")) as { timeline?: { dir?: string } }
+    const raw = (parsed.timeline?.dir ?? "").trim()
+    if (!raw) return defaultDir
+    return raw.startsWith("~/") ? join(home, raw.slice(2)) : raw
+  } catch {
+    return defaultDir
+  }
+}
+
+const timelineDir = timelineDirFromConfig()
+function timelineContainsSession(sessionId: string): boolean {
+  if (!timelineDir || !existsSync(timelineDir)) return false
+  for (const file of readdirSync(timelineDir)) {
+    if (!file.endsWith(".jsonl")) continue
+    if (readFileSync(join(timelineDir, file), "utf8").includes(`"sessionId":${JSON.stringify(sessionId)}`)) {
+      return true
+    }
+  }
+  return false
+}
+
+// Wait for tracked host/client promises and event-loop turns; optional `ready`
+// covers background fs/promises rehydration and JSONL appends not exposed on ctx.
+function createSettler(view: { renderOnce: () => Promise<unknown>; captureCharFrame: () => string }) {
+  return async (ready?: (frame: string) => boolean): Promise<string> => {
+    const deadline = Date.now() + SETTLE_TIMEOUT_MS
+    while (true) {
+      while (pendingOps.size > 0) {
+        await Promise.allSettled([...pendingOps])
+      }
+      await Promise.resolve()
+      await view.renderOnce()
+      await flushTurn()
+      if (pendingOps.size > 0) continue
+      await view.renderOnce()
+      const frame = view.captureCharFrame()
+      if (!ready || ready(frame) || Date.now() >= deadline) return frame
+    }
+  }
+}
+
 const ctx: V2Context = {
   location: { directory: process.cwd() },
   theme: {},
@@ -107,19 +169,22 @@ const ctx: V2Context = {
     session: {
       list: () => [...sessions.values()],
       get: (id) => sessions.get(id),
-      sync: async () => {},
+      sync: () => track(Promise.resolve()),
       invalidate: () => {},
       message: {
         list: (id) => storeMessages()[id] ?? [],
         get: (id, msgId) => (storeMessages()[id] ?? []).find((m) => m.id === msgId),
-        sync: async (id) => {
-          setStoreMessages((prev) => ({ ...prev, [id]: dbMessages.get(id) ?? [] }))
-        },
+        sync: (id) =>
+          track(
+            Promise.resolve().then(() => {
+              setStoreMessages((prev) => ({ ...prev, [id]: dbMessages.get(id) ?? [] }))
+            }),
+          ),
       },
     },
     location: {
-      provider: { list: () => [], sync: async () => {}, invalidate: () => {} },
-      model: { list: () => [], sync: async () => {}, invalidate: () => {} },
+      provider: { list: () => [], sync: () => track(Promise.resolve()), invalidate: () => {} },
+      model: { list: () => [], sync: () => track(Promise.resolve()), invalidate: () => {} },
     },
     on: (type, handler) => {
       const set = eventListeners.get(type) ?? new Set()
@@ -130,10 +195,13 @@ const ctx: V2Context = {
   },
   client: {
     message: {
-      list: async ({ sessionID }) => ({
-        data: (dbMessages.get(sessionID) ?? []).slice().reverse(),
-        cursor: { next: null },
-      }),
+      list: ({ sessionID }) =>
+        track(
+          Promise.resolve({
+            data: (dbMessages.get(sessionID) ?? []).slice().reverse(),
+            cursor: { next: null },
+          }),
+        ),
     },
   },
   ui: {
@@ -198,15 +266,9 @@ if (isRestart) {
     renderOnce: () => Promise<unknown>
     captureCharFrame: () => string
   }
-  const waitSettle = async () => {
-    for (let i = 0; i < 4; i++) {
-      await new Promise((r) => setTimeout(r, 15))
-      await view.renderOnce()
-    }
-    return view.captureCharFrame()
-  }
+  const waitSettle = createSettler(view)
 
-  const frameRestartC1 = await waitSettle()
+  const frameRestartC1 = await waitSettle((frame) => frame.includes("gamma-acp"))
 
   const postTurnMsg: V2Message = {
     id: "msg_c_post",
@@ -274,13 +336,7 @@ const setup = (await testRender(
   captureCharFrame: () => string
 }
 
-const settle = async () => {
-  for (let i = 0; i < 4; i++) {
-    await new Promise((r) => setTimeout(r, 15))
-    await setup.renderOnce()
-  }
-  return setup.captureCharFrame()
-}
+const settle = createSettler(setup)
 
 // Record a live TTFT part on ses_a (1.2s after msgA.time.created)
 emitV2({
@@ -403,7 +459,7 @@ emitV2({
     tokens: { input: 150, output: 250, reasoning: 0, cache: { read: 850, write: 0 } },
   },
 })
-await settle()
+await settle(() => timelineContainsSession("ses_bg_other"))
 
 // Scenario 4 (Background turn while sidebar is unmounted, e.g. Home screen):
 setMounted(false)
@@ -435,7 +491,7 @@ emitV2({
     tokens: { input: 120, output: 180, reasoning: 0, cache: { read: 480, write: 0 } },
   },
 })
-await settle()
+await settle(() => timelineContainsSession("ses_bg_home"))
 
 // Remount sidebar on ses_bg_home with tokenless replay to verify sticky usage too
 dbMessages.set("ses_bg_home", [
