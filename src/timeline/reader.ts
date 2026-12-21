@@ -66,6 +66,11 @@ export function recordToAssistantMessage(record: LlmCallRecord): AssistantMessag
         write: finiteOrZero(record.cacheWrite),
       },
     },
+    ...(typeof record.contextTokens === "number" &&
+    Number.isFinite(record.contextTokens) &&
+    record.contextTokens > 0
+      ? { contextTokens: record.contextTokens }
+      : {}),
   }
 }
 
